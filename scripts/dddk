@@ -912,7 +912,7 @@ local_compdb() {
   # Update or create settings.json
   if [[ -f "$settings_file" ]]; then
     local temp_file
-    temp_file=$(mktemp)
+    temp_file=$(mktemp "$vscode_dir/settings.json.XXXXXX")
     jq --arg path "$clangd_path" '.["clangd.path"] = $path' "$settings_file" > "$temp_file"
     mv "$temp_file" "$settings_file"
     echo "Updated clangd.path in $settings_file"
@@ -1069,8 +1069,10 @@ update_self() {
 
   echo "Updating dddk at: $script_path"
 
+  local tmp_base="${DROID_DDK_TMP_DIR:-$DDK_CACHE_DIR/tmp}"
+  mkdir -p "$tmp_base"
   local temp_dir
-  temp_dir=$(mktemp -d)
+  temp_dir=$(mktemp -d "$tmp_base/update.XXXXXX")
   if ! curl -fsSL "$script_url" -o "$temp_dir/dddk"; then
     rm -rf "$temp_dir"
     echo "Error: failed to download dddk update" >&2

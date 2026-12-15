@@ -15,8 +15,10 @@ require_command() {
 
 install_dddk() {
     local bin_dir="${DROID_DDK_BIN_DIR:-/usr/local/bin}"
+    local tmp_base="${DROID_DDK_TMP_DIR:-${XDG_CACHE_HOME:-${HOME:-/root}/.cache}/droid-ddk/tmp}"
     local temp_dir
-    temp_dir=$(mktemp -d)
+    mkdir -p "$tmp_base"
+    temp_dir=$(mktemp -d "$tmp_base/install.XXXXXX")
     trap 'rm -rf "$temp_dir"' EXIT
 
     curl --fail --silent --show-error --location --retry 3 --retry-all-errors \
@@ -42,7 +44,7 @@ main() {
     }
     require_command curl
     require_command install
-    require_command mktemp
+    require_command "mktemp"
     install_dddk
 }
 

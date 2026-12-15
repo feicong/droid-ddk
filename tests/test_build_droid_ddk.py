@@ -20,10 +20,24 @@ BUILD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BUILD)
 
 
+def test_tmp_base() -> Path:
+    env_root = os.environ.get("CDH_TMP_ROOT")
+    if env_root:
+        base = Path(env_root)
+    else:
+        hub_root = ROOT.parents[1] if len(ROOT.parents) > 1 else ROOT
+        if (hub_root / "go.work").is_file():
+            base = hub_root / "output" / "target" / "common" / "tmp" / "droid-ddk"
+        else:
+            base = ROOT / "build" / "test-tmp"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
 class BuildDdkTest(unittest.TestCase):
     def setUp(self):
         self.mapping = json.loads((ROOT / "mapping.json").read_text())
-        self.temp_dir = tempfile.TemporaryDirectory()
+        self.temp_dir = tempfile.TemporaryDirectory(dir=str(test_tmp_base()))
         self.original_root = BUILD.DDK_ROOT
         BUILD.DDK_ROOT = Path(self.temp_dir.name)
 

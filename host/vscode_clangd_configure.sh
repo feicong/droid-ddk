@@ -83,7 +83,7 @@ update_settings() {
 
     mkdir -p "$(dirname "$settings_file")"
     if [[ -f "$settings_file" ]]; then
-        temporary=$(mktemp)
+        temporary=$(mktemp "$(dirname "$settings_file")/settings.json.XXXXXX")
         jq --arg path "$clangd_path" '. + {"clangd.path": $path}' "$settings_file" > "$temporary"
         mv "$temporary" "$settings_file"
     else

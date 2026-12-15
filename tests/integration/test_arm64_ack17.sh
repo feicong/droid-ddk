@@ -4,7 +4,7 @@ set -euo pipefail
 
 KDIR="${1:?传入ARM64 kdir路径}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-MODULE_DIR="$ROOT/tests/fixtures/hello-module"
+MODULE_DIR="$ROOT/tests/samples/hello-module"
 
 test -f "$KDIR/Module.symvers"
 test -x "$KDIR/scripts/mod/modpost"
