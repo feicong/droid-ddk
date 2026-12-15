@@ -17,7 +17,7 @@ CMD_VAR_RE = re.compile(r'^\s*(?:saved)?cmd_(\S+)\s*:=\s*(.+)\s*$', re.MULTILINE
 SOURCE_VAR_RE = re.compile(r'^\s*source_(\S+)\s*:=\s*(.+)\s*$', re.MULTILINE)
 
 
-def print_progress_bar(progress):
+def show_progress(progress):
     progress_bar = '[' + '|' * int(50 * progress) + '-' * int(50 * (1.0 - progress)) + ']'
     print('\r', progress_bar, "{0:.1%}".format(progress), end='\r', file=sys.stderr)
 
@@ -37,16 +37,16 @@ def parse_cmd_file(out_dir, cmdfile_path):
         } for o_file_name, source in sources.items()]
 
 
-def gen_compile_commands(cmd_file_search_path, out_dir):
+def gen_compdb(search_paths, out_dir):
     print("Building *.o.cmd file list...", file=sys.stderr)
 
     out_dir = os.path.abspath(out_dir)
 
-    if not cmd_file_search_path:
-        cmd_file_search_path = [out_dir]
+    if not search_paths:
+        search_paths = [out_dir]
 
     cmd_files = []
-    for search_path in cmd_file_search_path:
+    for search_path in search_paths:
         if (os.path.isdir(search_path)):
             for cur_dir, subdir, files in os.walk(search_path):
                 cmd_files.extend(os.path.join(cur_dir, cmdfile_name) for cmdfile_name in fnmatch.filter(files, '*.o.cmd'))
@@ -54,13 +54,13 @@ def gen_compile_commands(cmd_file_search_path, out_dir):
             cmd_files.extend(search_path)
 
     if not cmd_files:
-        print("No *.o.cmd files found in", ", ".join(cmd_file_search_path), file=sys.stderr)
+        print("No *.o.cmd files found in", ", ".join(search_paths), file=sys.stderr)
         return
 
     print("Parsing *.o.cmd files...", file=sys.stderr)
 
     n_processed = 0
-    print_progress_bar(0)
+    show_progress(0)
 
     compdb = []
     pool = multiprocessing.Pool()
@@ -68,7 +68,7 @@ def gen_compile_commands(cmd_file_search_path, out_dir):
         for compdb_chunk in pool.imap_unordered(functools.partial(parse_cmd_file, out_dir), cmd_files, chunksize=int(math.sqrt(len(cmd_files)))):
             compdb.extend(compdb_chunk)
             n_processed += 1
-            print_progress_bar(n_processed / len(cmd_files))
+            show_progress(n_processed / len(cmd_files))
 
     finally:
         pool.terminate()
@@ -84,8 +84,8 @@ def gen_compile_commands(cmd_file_search_path, out_dir):
 def main():
     cmd_parser = argparse.ArgumentParser()
     cmd_parser.add_argument('-O', '--out-dir', type=str, default=os.getcwd(), help="Build output directory")
-    cmd_parser.add_argument('cmd_file_search_path', nargs='*', help="*.cmd file search path")
-    gen_compile_commands(**vars(cmd_parser.parse_args()))
+    cmd_parser.add_argument('search_paths', nargs='*', help="*.cmd file search path")
+    gen_compdb(**vars(cmd_parser.parse_args()))
 
 
 if __name__ == '__main__':

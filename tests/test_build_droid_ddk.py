@@ -20,7 +20,7 @@ BUILD = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BUILD)
 
 
-class BuildDroidDdkTest(unittest.TestCase):
+class BuildDdkTest(unittest.TestCase):
     def setUp(self):
         self.mapping = json.loads((ROOT / "mapping.json").read_text())
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -31,15 +31,15 @@ class BuildDroidDdkTest(unittest.TestCase):
         BUILD.DDK_ROOT = self.original_root
         self.temp_dir.cleanup()
 
-    def test_host_platform_normalizes_arm64_aliases(self):
+    def test_arm64_alias(self):
         self.assertEqual(BUILD.host_platform("aarch64"), "linux-arm64")
         self.assertEqual(BUILD.host_platform("arm64"), "linux-arm64")
 
-    def test_host_platform_rejects_unknown_machine(self):
+    def test_bad_machine(self):
         with self.assertRaises(ValueError):
             BUILD.host_platform("riscv64")
 
-    def test_arm64_ndk_binary_path_uses_pinned_layout(self):
+    def test_arm64_ndk29(self):
         expected = (
             BUILD.DDK_ROOT
             / "ndk"
@@ -53,7 +53,7 @@ class BuildDroidDdkTest(unittest.TestCase):
             expected,
         )
 
-    def test_arm64_ndk_binary_path_uses_target_selected_r25c(self):
+    def test_arm64_r25c(self):
         expected = (
             BUILD.DDK_ROOT
             / "ndk"
@@ -67,7 +67,7 @@ class BuildDroidDdkTest(unittest.TestCase):
             expected,
         )
 
-    def test_amd64_ndk_binary_path_uses_official_layout(self):
+    def test_amd64_ndk29(self):
         expected = (
             BUILD.DDK_ROOT
             / "ndk"
@@ -81,7 +81,7 @@ class BuildDroidDdkTest(unittest.TestCase):
             expected,
         )
 
-    def test_amd64_r25c_binary_path_uses_official_layout(self):
+    def test_amd64_r25c(self):
         expected = (
             BUILD.DDK_ROOT
             / "ndk"
@@ -95,7 +95,7 @@ class BuildDroidDdkTest(unittest.TestCase):
             expected,
         )
 
-    def test_android15_adds_target_host_cflags(self):
+    def test_a15_cflags(self):
         ndk_bin = (
             BUILD.DDK_ROOT
             / "ndk"
@@ -114,14 +114,14 @@ class BuildDroidDdkTest(unittest.TestCase):
                 "linux-arm64",
                 target["clang"],
                 ndk_version=target["ndk"],
-                kernel_host_cflags=target["hostCFlags"],
+                khost_cflags=target["hostCFlags"],
             )
         self.assertEqual(
             env["HOSTCFLAGS"],
             "-I/usr/include/libdwarf -DUSE_PKCS11_ENGINE",
         )
 
-    def test_android14_6_1_adds_ubuntu_26_host_compatibility_flags(self):
+    def test_a14_cflags(self):
         ndk_bin = (
             BUILD.DDK_ROOT
             / "ndk"
@@ -140,7 +140,7 @@ class BuildDroidDdkTest(unittest.TestCase):
                 "linux-arm64",
                 target["clang"],
                 ndk_version=target["ndk"],
-                kernel_host_cflags=target["hostCFlags"],
+                khost_cflags=target["hostCFlags"],
             )
         self.assertEqual(
             env["HOSTCFLAGS"],
@@ -149,7 +149,7 @@ class BuildDroidDdkTest(unittest.TestCase):
             "-DUSE_PKCS11_ENGINE",
         )
 
-    def test_extract_archive_supports_official_ndk_zip(self):
+    def test_unzip_ndk(self):
         root = Path(self.temp_dir.name)
         archive = root / "ndk.zip"
         destination = root / "extract"
@@ -173,7 +173,7 @@ class BuildDroidDdkTest(unittest.TestCase):
         self.assertEqual(extracted.readlink(), Path("clang-14"))
         self.assertEqual(extracted.stat().st_mode & 0o111, 0o111)
 
-    def test_extract_archive_supports_pinned_tar_absolute_symlink(self):
+    def test_tar_abslink(self):
         root = Path(self.temp_dir.name)
         archive = root / "ndk.tar.gz"
         destination = root / "extract"
@@ -188,10 +188,10 @@ class BuildDroidDdkTest(unittest.TestCase):
         self.assertTrue(extracted.is_symlink())
         self.assertEqual(extracted.readlink(), Path("/usr/include/c++/12"))
 
-    def test_arm64_matrix_contains_android13_5_15_to_android17(self):
+    def test_arm64_mat(self):
         targets = {
             item["android"]
-            for item in BUILD.matrix_for_platform(self.mapping, "linux-arm64")
+            for item in BUILD.plat_matrix(self.mapping, "linux-arm64")
         }
         self.assertEqual(
             targets,
@@ -208,7 +208,7 @@ class BuildDroidDdkTest(unittest.TestCase):
             },
         )
 
-    def test_setup_source_only_processes_enabled_platform_targets(self):
+    def test_src_targets(self):
         args = SimpleNamespace(
             map_file=ROOT / "mapping.json",
             host_platform="linux-arm64",
@@ -216,8 +216,8 @@ class BuildDroidDdkTest(unittest.TestCase):
             source="download",
         )
         with (
-            patch.object(BUILD, "ensure_droid_ddk_root"),
-            patch.object(BUILD, "setup_source_download") as setup_source,
+            patch.object(BUILD, "ensure_ddk_root"),
+            patch.object(BUILD, "dl_source") as setup_source,
         ):
             BUILD.cmd_setup_src(args)
 
@@ -244,9 +244,9 @@ class BuildDroidDdkTest(unittest.TestCase):
         self.assertEqual(branches["android16-6.6"], "android15-6.6-lts")
         self.assertEqual(branches["android17-6.12"], "android16-6.12-lts")
 
-    def test_setup_source_download_preserves_kernel_modpost(self):
+    def test_dl_source(self):
         with patch.object(BUILD, "run") as run:
-            BUILD.setup_source_download("android17-6.18")
+            BUILD.dl_source("android17-6.18")
 
         run.assert_called_once_with(
             "git clone https://android.googlesource.com/kernel/common "
@@ -254,10 +254,10 @@ class BuildDroidDdkTest(unittest.TestCase):
             f"{BUILD.DDK_ROOT / 'src/android17-6.18'}"
         )
 
-    def test_amd64_matrix_contains_android13_5_15_to_android17(self):
+    def test_amd64_mat(self):
         targets = {
             item["android"]
-            for item in BUILD.matrix_for_platform(self.mapping, "linux-amd64")
+            for item in BUILD.plat_matrix(self.mapping, "linux-amd64")
         }
         self.assertEqual(
             targets,
@@ -274,23 +274,23 @@ class BuildDroidDdkTest(unittest.TestCase):
             },
         )
 
-    def test_target_lto_is_used_when_command_line_does_not_override_it(self):
+    def test_def_lto(self):
         target = next(
             item
             for item in self.mapping["matrix"]
             if item["android"] == "android13-5.15"
         )
-        with patch.object(BUILD, "build_kernel_start", return_value=None) as start:
+        with patch.object(BUILD, "start_kbuild", return_value=None) as start:
             BUILD.build_kernels(self.mapping, "linux-arm64", [target])
         self.assertEqual(start.call_args.kwargs["lto"], "thin")
 
-    def test_command_line_lto_overrides_target_default(self):
+    def test_cli_lto(self):
         target = next(
             item
             for item in self.mapping["matrix"]
             if item["android"] == "android14-5.15"
         )
-        with patch.object(BUILD, "build_kernel_start", return_value=None) as start:
+        with patch.object(BUILD, "start_kbuild", return_value=None) as start:
             BUILD.build_kernels(
                 self.mapping,
                 "linux-arm64",
@@ -299,20 +299,20 @@ class BuildDroidDdkTest(unittest.TestCase):
             )
         self.assertEqual(start.call_args.kwargs["lto"], "none")
 
-    def test_kdir_path_contains_host_platform(self):
+    def test_kdir_path(self):
         self.assertEqual(
             BUILD.kdir_path(BUILD.DDK_ROOT, "linux-arm64", "android17-6.18"),
             BUILD.DDK_ROOT / "kdir/linux-arm64/android17-6.18",
         )
 
-    def test_arm64_rust_spec_selects_target_toolchain(self):
+    def test_arm64_rust(self):
         rust = BUILD.arm64_rust_spec(
             self.mapping, "linux-arm64", "rust-1.82.0"
         )
         self.assertEqual(rust["version"], "1.82.0")
         self.assertEqual(rust["bindgenVersion"], "0.72.1")
 
-    def test_android17_amd64_rust_uses_pinned_aosp_archive(self):
+    def test_a17_rust(self):
         spec = next(
             item
             for item in self.mapping["rust"]
@@ -320,8 +320,8 @@ class BuildDroidDdkTest(unittest.TestCase):
         )
         with patch.object(BUILD, "run") as run_mock, patch.object(
             BUILD.os, "remove"
-        ), patch.object(BUILD, "_install_prebuilt_bindgen") as install_bindgen:
-            BUILD.setup_rust_download(
+        ), patch.object(BUILD, "_inst_bg") as install_bindgen:
+            BUILD.dl_rust(
                 spec["version"],
                 spec["branch"],
                 spec["repo"],
@@ -338,7 +338,7 @@ class BuildDroidDdkTest(unittest.TestCase):
             BUILD.DDK_ROOT / "rust" / "rust-1.91.1", "0.72.1"
         )
 
-    def test_prebuilt_bindgen_uses_matching_aosp_rustc(self):
+    def test_pre_bindgen(self):
         rust_root = BUILD.DDK_ROOT / "rust/rust-1.82.0"
         rust_bin = rust_root / "bin"
         rust_bin.mkdir(parents=True)
@@ -349,11 +349,11 @@ class BuildDroidDdkTest(unittest.TestCase):
             (rust_bin / "bindgen").touch()
 
         with patch.object(BUILD, "run", side_effect=install_bindgen) as run_mock:
-            BUILD._install_prebuilt_bindgen(rust_root, "0.72.1")
+            BUILD._inst_bg(rust_root, "0.72.1")
 
         self.assertIn("bindgen-cli --version 0.72.1 --locked", run_mock.call_args.args[0])
 
-    def test_amd64_rust_tools_are_passed_to_kernel_make(self):
+    def test_amd64_rust(self):
         ndk_bin = (
             BUILD.DDK_ROOT
             / "ndk/android-ndk-r29/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -379,8 +379,8 @@ class BuildDroidDdkTest(unittest.TestCase):
         self.assertEqual(env["BINDGEN"], str(rust_root / "bin/bindgen"))
         self.assertEqual(env["RUST_LIB_SRC"], str(rust_src))
 
-    def test_kernel_make_command_passes_rust_tools_as_make_variables(self):
-        command = BUILD.kernel_make_command(
+    def test_kmake_cmd(self):
+        command = BUILD.kmake_cmd(
             {
                 "RUSTC": "/toolchain/rustc",
                 "RUSTFMT": "/toolchain/rustfmt",
@@ -396,10 +396,10 @@ class BuildDroidDdkTest(unittest.TestCase):
         self.assertIn("RUST_LIB_SRC='/toolchain/rust library'", command)
         self.assertIn("HOSTCFLAGS=-I/usr/include/libdwarf", command)
 
-    def test_android_6_12_targets_enable_cfi_integer_normalization_symbol(self):
+    def test_612_cfi(self):
         for target in ("android16-6.12", "android17-6.12"):
             with self.subTest(target=target), patch.object(BUILD, "run") as run:
-                BUILD._configure_kernel(
+                BUILD._config_kernel(
                     Path("/kernel/src"),
                     Path("/kernel/out"),
                     {},
@@ -409,11 +409,11 @@ class BuildDroidDdkTest(unittest.TestCase):
             self.assertIn("-e CFI_ICALL_NORMALIZE_INTEGERS", commands)
             self.assertNotIn("-e CONFIG_CFI_ICALL_NORMALIZE_INTEGERS", commands)
 
-    def test_arm64_bindgen_wrapper_unsets_directory_clang_path(self):
+    def test_bg_wrapper(self):
         cargo_bin = BUILD.DDK_ROOT / ".cargo/bin"
         cargo_bin.mkdir(parents=True)
         (cargo_bin / "bindgen").write_text("#!/bin/sh\n")
-        wrapper = BUILD.ensure_arm64_bindgen_wrapper()
+        wrapper = BUILD.arm64_bg_wrap()
         self.assertTrue(wrapper.stat().st_mode & 0o111)
         self.assertIn("unset CLANG_PATH", wrapper.read_text())
 

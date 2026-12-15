@@ -15,7 +15,7 @@ PREBUILTS_DIR="${DROID_DDK_PREBUILTS_DIR:-$PROJECT_ROOT/prebuilts}"
 TARGET=""
 HOST_PLATFORM=""
 INCLUDE_KDIR_MIN=false
-INCLUDE_TARGET_RUST=false
+INC_TGT_RUST=false
 INCLUDE_ALL_RUST=false
 INCLUDE_SRC=true
 DRY_RUN=false
@@ -60,14 +60,14 @@ require_value() {
     [[ -n "$value" ]] || fail "$option requires a value"
 }
 
-validate_host_platform() {
+check_host_plat() {
     case "$HOST_PLATFORM" in
         linux-amd64|linux-arm64) ;;
         *) fail "--host-platform must be linux-amd64 or linux-arm64" ;;
     esac
 }
 
-target_supports_platform() {
+tgt_has_plat() {
     jq -e --arg target "$TARGET" --arg platform "$HOST_PLATFORM" '
         any(.matrix[]; .android == $target and ((.platforms // []) | index($platform)))
     ' "$MAP_FILE" >/dev/null
@@ -110,7 +110,7 @@ while [[ $# -gt 0 ]]; do
             INCLUDE_KDIR_MIN=true
             ;;
         --rust)
-            INCLUDE_TARGET_RUST=true
+            INC_TGT_RUST=true
             ;;
         --all-rust)
             INCLUDE_ALL_RUST=true
@@ -150,8 +150,8 @@ done
 [[ -n "$TARGET" ]] || fail "--target is required"
 [[ -n "$HOST_PLATFORM" ]] || fail "--host-platform is required"
 [[ -f "$MAP_FILE" ]] || fail "mapping.json not found: $MAP_FILE"
-validate_host_platform
-target_supports_platform || fail "$TARGET is not supported on $HOST_PLATFORM"
+check_host_plat
+tgt_has_plat || fail "$TARGET is not supported on $HOST_PLATFORM"
 
 if [[ "$INCLUDE_SRC" == true ]]; then
     add_asset "$PREBUILTS_DIR/src/src.${TARGET}.tar.zst" \
@@ -165,7 +165,7 @@ if [[ "$INCLUDE_KDIR_MIN" == true ]]; then
         "kdir-min.${HOST_PLATFORM}.${TARGET}.tar.zst"
 fi
 
-if [[ "$INCLUDE_TARGET_RUST" == true ]]; then
+if [[ "$INC_TGT_RUST" == true ]]; then
     while IFS= read -r version; do
         [[ -n "$version" ]] && add_rust_version "$version"
     done < <(jq -r --arg target "$TARGET" --arg platform "$HOST_PLATFORM" '

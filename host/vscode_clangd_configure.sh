@@ -3,9 +3,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VSCODE_TEMPLATE_DIR="$SCRIPT_DIR/.vscode"
-DROID_DDK_CONFIG_DIR="$HOME/.droid-ddk"
-DROID_DDK_MAPPING_JSON="$DROID_DDK_CONFIG_DIR/mapping.json"
+VSCODE_TPL_DIR="$SCRIPT_DIR/.vscode"
+DDK_CFG_DIR="$HOME/.droid-ddk"
+DDK_MAP_JSON="$DDK_CFG_DIR/mapping.json"
 DDK_ROOT="${DDK_ROOT:-/opt/droid-ddk}"
 DRY_RUN=false
 
@@ -58,21 +58,21 @@ toolchain_bin() {
     local platform="$1"
     local index="$2"
     local kind
-    kind=$(jq -r --arg platform "$platform" '.platforms[$platform].toolchainKind' "$DROID_DDK_MAPPING_JSON")
+    kind=$(jq -r --arg platform "$platform" '.platforms[$platform].toolchainKind' "$DDK_MAP_JSON")
 
     if [[ "$kind" == android-ndk ]]; then
         local ndk
         local root
         local bin
-        ndk=$(jq -r ".matrix[$index].ndk" "$DROID_DDK_MAPPING_JSON")
-        root=$(jq -r --arg platform "$platform" --arg ndk "$ndk" '.platforms[$platform].ndks[$ndk].root' "$DROID_DDK_MAPPING_JSON")
-        bin=$(jq -r --arg platform "$platform" --arg ndk "$ndk" '.platforms[$platform].ndks[$ndk].bin' "$DROID_DDK_MAPPING_JSON")
+        ndk=$(jq -r ".matrix[$index].ndk" "$DDK_MAP_JSON")
+        root=$(jq -r --arg platform "$platform" --arg ndk "$ndk" '.platforms[$platform].ndks[$ndk].root' "$DDK_MAP_JSON")
+        bin=$(jq -r --arg platform "$platform" --arg ndk "$ndk" '.platforms[$platform].ndks[$ndk].bin' "$DDK_MAP_JSON")
         printf '%s\n' "$DDK_ROOT/ndk/$root/$bin"
         return
     fi
 
     local clang
-    clang=$(jq -r ".matrix[$index].clang" "$DROID_DDK_MAPPING_JSON")
+    clang=$(jq -r ".matrix[$index].clang" "$DDK_MAP_JSON")
     printf '%s\n' "$DDK_ROOT/clang/$clang/bin"
 }
 
@@ -99,7 +99,7 @@ configure_target() {
     local clangd_path
     local vscode_dir
 
-    android=$(jq -r ".matrix[$index].android" "$DROID_DDK_MAPPING_JSON")
+    android=$(jq -r ".matrix[$index].android" "$DDK_MAP_JSON")
     source_dir="$DDK_ROOT/src/$android"
     clangd_path="$(toolchain_bin "$platform" "$index")/clangd"
     vscode_dir="$source_dir/.vscode"
@@ -111,8 +111,8 @@ configure_target() {
     fi
 
     mkdir -p "$vscode_dir"
-    if [[ -d "$VSCODE_TEMPLATE_DIR" ]]; then
-        cp -R "$VSCODE_TEMPLATE_DIR/." "$vscode_dir/"
+    if [[ -d "$VSCODE_TPL_DIR" ]]; then
+        cp -R "$VSCODE_TPL_DIR/." "$vscode_dir/"
     fi
     update_settings "$vscode_dir/settings.json" "$clangd_path"
     printf '[+] %s -> %s\n' "$android" "$clangd_path"
@@ -129,16 +129,16 @@ main() {
     done
 
     require_command jq
-    [[ -f "$DROID_DDK_MAPPING_JSON" ]] || fail "run 'dddk update' to create $DROID_DDK_MAPPING_JSON"
+    [[ -f "$DDK_MAP_JSON" ]] || fail "run 'dddk update' to create $DDK_MAP_JSON"
     [[ -d "$DDK_ROOT" ]] || fail "Droid DDK root not found: $DDK_ROOT"
 
     local platform
     local count
     local index
     platform=$(host_platform)
-    count=$(jq '.matrix | length' "$DROID_DDK_MAPPING_JSON")
+    count=$(jq '.matrix | length' "$DDK_MAP_JSON")
     for ((index = 0; index < count; index++)); do
-        if jq -e --arg platform "$platform" ".matrix[$index].platforms | index(\$platform)" "$DROID_DDK_MAPPING_JSON" >/dev/null; then
+        if jq -e --arg platform "$platform" ".matrix[$index].platforms | index(\$platform)" "$DDK_MAP_JSON" >/dev/null; then
             configure_target "$platform" "$index"
         fi
     done

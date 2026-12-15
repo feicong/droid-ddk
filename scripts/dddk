@@ -30,7 +30,7 @@ set -euo pipefail
 # Platform Functions
 # ============================================================================
 
-droid_ddk_normalize_machine() {
+ddk_norm_arch() {
   case "$1" in
     x86_64|amd64)
       printf '%s\n' linux-amd64
@@ -45,11 +45,11 @@ droid_ddk_normalize_machine() {
   esac
 }
 
-droid_ddk_host_platform() {
-  droid_ddk_normalize_machine "$(uname -m)"
+ddk_host_plat() {
+  ddk_norm_arch "$(uname -m)"
 }
 
-droid_ddk_normalize_platform() {
+ddk_norm_plat() {
   case "$1" in
     linux-amd64|linux/amd64)
       printf '%s\n' linux-amd64
@@ -64,7 +64,7 @@ droid_ddk_normalize_platform() {
   esac
 }
 
-droid_ddk_docker_platform() {
+ddk_docker_plat() {
   case "$1" in
     linux-amd64)
       printf '%s\n' linux/amd64
@@ -79,7 +79,7 @@ droid_ddk_docker_platform() {
   esac
 }
 
-droid_ddk_artifact_platform() {
+ddk_art_plat() {
   case "$1" in
     linux-amd64|linux-arm64)
       printf '%s\n' "$1"
@@ -96,13 +96,13 @@ droid_ddk_artifact_platform() {
 # ============================================================================
 
 prog=$(basename "$0")
-DROID_DDK_PROJECT_CONFIG="$(pwd -P)/.dddk-config"
-DROID_DDK_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/droid-ddk"
-DROID_DDK_MAPPING_JSON="$DROID_DDK_CACHE_DIR/mapping.json"
+DDK_PROJ_CFG="$(pwd -P)/.dddk-config"
+DDK_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/droid-ddk"
+DDK_MAP_JSON="$DDK_CACHE_DIR/mapping.json"
 DDK_ROOT="${DDK_ROOT:-/opt/droid-ddk}"
-DROID_DDK_VERSION=""
+DDK_VER=""
 DROID_DDK_MODE=""
-DROID_DDK_PLATFORM="${DROID_DDK_PLATFORM:-}"
+DDK_PLAT="${DROID_DDK_PLATFORM:-}"
 DROID_DDK_SLIM=false
 DOCKER_PLATFORM=""
 SOURCE=""
@@ -114,7 +114,7 @@ BUILD_DIR=""
 MODULE_MODE=false
 MAKE_ARGS=()
 ENV_VARS=()
-DOCKER_COMMON_ARGS=()
+DOCKER_BASE_ARGS=()
 REPO_GITHUB="https://raw.githubusercontent.com/feicong/droid-ddk/main"
 REPO_CNB="https://cnb.cool/feicong/droid-ddk/-/git/raw/main"
 
@@ -122,7 +122,7 @@ REPO_CNB="https://cnb.cool/feicong/droid-ddk/-/git/raw/main"
 # Utility Functions
 # ============================================================================
 
-ensure_dependency() {
+need_cmd() {
   local cmd=$1
   if ! command -v "$cmd" &> /dev/null; then
     echo "Error: '$cmd' is required but not installed" >&2
@@ -131,14 +131,14 @@ ensure_dependency() {
   fi
 }
 
-resolve_docker_platform() {
-  if [[ -z "$DROID_DDK_PLATFORM" ]]; then
-    DROID_DDK_PLATFORM=$(droid_ddk_host_platform)
+set_docker_plat() {
+  if [[ -z "$DDK_PLAT" ]]; then
+    DDK_PLAT=$(ddk_host_plat)
   else
-    DROID_DDK_PLATFORM=$(droid_ddk_normalize_platform "$DROID_DDK_PLATFORM")
+    DDK_PLAT=$(ddk_norm_plat "$DDK_PLAT")
   fi
-  DOCKER_PLATFORM=$(droid_ddk_docker_platform "$DROID_DDK_PLATFORM")
-  DOCKER_COMMON_ARGS=(--platform "$DOCKER_PLATFORM" --rm -v "$BUILD_DIR":/build -w /build)
+  DOCKER_PLATFORM=$(ddk_docker_plat "$DDK_PLAT")
+  DOCKER_BASE_ARGS=(--platform "$DOCKER_PLATFORM" --rm -v "$BUILD_DIR":/build -w /build)
 }
 
 usage() {
@@ -201,11 +201,11 @@ EOF
 # Configuration Functions
 # ============================================================================
 
-load_project_config() {
+load_proj_cfg() {
   local line version="" mode="" source="" slim=""
 
-  if [[ -L "$DROID_DDK_PROJECT_CONFIG" || ! -f "$DROID_DDK_PROJECT_CONFIG" ]]; then
-    echo "Error: project config must be a regular file: $DROID_DDK_PROJECT_CONFIG" >&2
+  if [[ -L "$DDK_PROJ_CFG" || ! -f "$DDK_PROJ_CFG" ]]; then
+    echo "Error: project config must be a regular file: $DDK_PROJ_CFG" >&2
     return 2
   fi
 
@@ -217,28 +217,28 @@ load_project_config() {
         ;;
       version=*)
         if [[ -n "$version" ]]; then
-          echo "Error: duplicate version in $DROID_DDK_PROJECT_CONFIG" >&2
+          echo "Error: duplicate version in $DDK_PROJ_CFG" >&2
           return 2
         fi
         version="${line#version=}"
         ;;
       mode=*)
         if [[ -n "$mode" ]]; then
-          echo "Error: duplicate mode in $DROID_DDK_PROJECT_CONFIG" >&2
+          echo "Error: duplicate mode in $DDK_PROJ_CFG" >&2
           return 2
         fi
         mode="${line#mode=}"
         ;;
       source=*)
         if [[ -n "$source" ]]; then
-          echo "Error: duplicate source in $DROID_DDK_PROJECT_CONFIG" >&2
+          echo "Error: duplicate source in $DDK_PROJ_CFG" >&2
           return 2
         fi
         source="${line#source=}"
         ;;
       slim=*)
         if [[ -n "$slim" ]]; then
-          echo "Error: duplicate slim in $DROID_DDK_PROJECT_CONFIG" >&2
+          echo "Error: duplicate slim in $DDK_PROJ_CFG" >&2
           return 2
         fi
         slim="${line#slim=}"
@@ -248,36 +248,36 @@ load_project_config() {
         return 2
         ;;
     esac
-  done < "$DROID_DDK_PROJECT_CONFIG"
+  done < "$DDK_PROJ_CFG"
 
   if [[ ! "$version" =~ ^android[0-9]+-[0-9]+\.[0-9]+$ ]]; then
-    echo "Error: version must use android<major>-<kernel> in $DROID_DDK_PROJECT_CONFIG" >&2
+    echo "Error: version must use android<major>-<kernel> in $DDK_PROJ_CFG" >&2
     return 2
   fi
   if [[ ! "$mode" =~ ^(local|docker)$ ]]; then
-    echo "Error: mode must be local or docker in $DROID_DDK_PROJECT_CONFIG" >&2
+    echo "Error: mode must be local or docker in $DDK_PROJ_CFG" >&2
     return 2
   fi
   if [[ ! "$source" =~ ^(cnb|github|docker)$ ]]; then
-    echo "Error: source must be cnb, github or docker in $DROID_DDK_PROJECT_CONFIG" >&2
+    echo "Error: source must be cnb, github or docker in $DDK_PROJ_CFG" >&2
     return 2
   fi
   if [[ -n "$slim" && ! "$slim" =~ ^(true|false)$ ]]; then
-    echo "Error: slim must be true or false in $DROID_DDK_PROJECT_CONFIG" >&2
+    echo "Error: slim must be true or false in $DDK_PROJ_CFG" >&2
     return 2
   fi
 
-  DROID_DDK_VERSION="$version"
+  DDK_VER="$version"
   DROID_DDK_MODE="$mode"
   SOURCE="$source"
   DROID_DDK_SLIM="${slim:-false}"
 }
 
-write_project_config() {
-  local temp_config="${DROID_DDK_PROJECT_CONFIG}.tmp.$$"
+write_proj_cfg() {
+  local temp_config="${DDK_PROJ_CFG}.tmp.$$"
 
-  if [[ -L "$DROID_DDK_PROJECT_CONFIG" ]]; then
-    echo "Error: refusing to replace symlink config: $DROID_DDK_PROJECT_CONFIG" >&2
+  if [[ -L "$DDK_PROJ_CFG" ]]; then
+    echo "Error: refusing to replace symlink config: $DDK_PROJ_CFG" >&2
     return 2
   fi
   if [[ ! "$DROID_DDK_SLIM" =~ ^(true|false)$ ]]; then
@@ -286,7 +286,7 @@ write_project_config() {
   fi
   if ! (umask 077 && {
       printf 'version=%s\nmode=%s\nsource=%s\n' \
-        "$DROID_DDK_VERSION" "$DROID_DDK_MODE" "$SOURCE"
+        "$DDK_VER" "$DROID_DDK_MODE" "$SOURCE"
       if [[ "$DROID_DDK_SLIM" == "true" ]]; then
         printf 'slim=true\n'
       fi
@@ -294,22 +294,22 @@ write_project_config() {
     rm -f "$temp_config"
     return 1
   fi
-  if ! mv -f "$temp_config" "$DROID_DDK_PROJECT_CONFIG"; then
+  if ! mv -f "$temp_config" "$DDK_PROJ_CFG"; then
     rm -f "$temp_config"
     return 1
   fi
 }
 
-configure_version() {
+cfg_version() {
   if [[ -n "$TARGET" ]]; then
-    DROID_DDK_VERSION="$TARGET"
+    DDK_VER="$TARGET"
   else
-    DROID_DDK_VERSION="android13-5.15"
+    DDK_VER="android13-5.15"
   fi
 }
 
 ensure_cache_dir() {
-  mkdir -p "$DROID_DDK_CACHE_DIR"
+  mkdir -p "$DDK_CACHE_DIR"
 }
 
 configure_mode() {
@@ -391,9 +391,9 @@ set_image_base() {
     image_name="droid-ddk-min"
   fi
 
-  if [[ -f "$DROID_DDK_MAPPING_JSON" ]] && command -v jq &> /dev/null; then
+  if [[ -f "$DDK_MAP_JSON" ]] && command -v jq &> /dev/null; then
     local mapped_image
-    mapped_image=$(jq -r --arg image "$image_name" --arg source "$SOURCE" '.registry[$image][$source] // empty' "$DROID_DDK_MAPPING_JSON")
+    mapped_image=$(jq -r --arg image "$image_name" --arg source "$SOURCE" '.registry[$image][$source] // empty' "$DDK_MAP_JSON")
     if [[ -n "$mapped_image" ]]; then
       IMAGE_BASE="$mapped_image"
       return
@@ -417,7 +417,7 @@ set_image_base() {
   esac
 }
 
-download_mapping_json() {
+dl_map_json() {
   local mapping_url
   case "$SOURCE" in
     cnb)
@@ -430,7 +430,7 @@ download_mapping_json() {
 
   echo "Downloading mapping.json from: $mapping_url"
   ensure_cache_dir
-  if curl -fsSL "$mapping_url" -o "$DROID_DDK_MAPPING_JSON"; then
+  if curl -fsSL "$mapping_url" -o "$DDK_MAP_JSON"; then
     echo "Successfully downloaded mapping.json"
     return 0
   else
@@ -439,34 +439,34 @@ download_mapping_json() {
   fi
 }
 
-ensure_mapping_json() {
+need_map_json() {
   # For local mode, ensure mapping.json exists
-  if [[ "$DROID_DDK_MODE" == "local" ]] && [[ ! -f "$DROID_DDK_MAPPING_JSON" ]]; then
-    download_mapping_json
+  if [[ "$DROID_DDK_MODE" == "local" ]] && [[ ! -f "$DDK_MAP_JSON" ]]; then
+    dl_map_json
   fi
 }
 
 init_config() {
-  if [[ -e "$DROID_DDK_PROJECT_CONFIG" || -L "$DROID_DDK_PROJECT_CONFIG" ]]; then
-    load_project_config
+  if [[ -e "$DDK_PROJ_CFG" || -L "$DDK_PROJ_CFG" ]]; then
+    load_proj_cfg
   else
-    configure_version
+    cfg_version
     configure_mode
     configure_source
-    write_project_config
+    write_proj_cfg
   fi
   if [[ "$DROID_DDK_MODE" == "local" ]]; then
-    ensure_dependency jq
+    need_cmd jq
   fi
   set_image_base
-  ensure_mapping_json
+  need_map_json
 }
 
 # ============================================================================
 # Target Resolution Functions
 # ============================================================================
 
-resolve_build_dir() {
+set_build_dir() {
   if [[ -n "$MODULE_DIR" ]]; then
     if [[ ! -d "$MODULE_DIR" ]]; then
       echo "Error: module directory not found: $MODULE_DIR" >&2
@@ -510,7 +510,7 @@ parse_args() {
       --module|-m)
         MODULE_DIR="$2"; shift 2;;
       --platform)
-        DROID_DDK_PLATFORM=$(droid_ddk_normalize_platform "$2"); shift 2;;
+        DDK_PLAT=$(ddk_norm_plat "$2"); shift 2;;
       --help|-h)
         usage
         exit 0
@@ -553,8 +553,8 @@ parse_args() {
 # Note: jq dependency is checked in configure_mode() for local mode
 local_list() {
   # Ensure mapping.json exists
-  if [[ ! -f "$DROID_DDK_MAPPING_JSON" ]]; then
-    echo "Error: mapping.json not found at $DROID_DDK_MAPPING_JSON" >&2
+  if [[ ! -f "$DDK_MAP_JSON" ]]; then
+    echo "Error: mapping.json not found at $DDK_MAP_JSON" >&2
     echo "Please run 'dddk update' first" >&2
     exit 1
   fi
@@ -564,26 +564,26 @@ local_list() {
 
   # Parse matrix from mapping.json
   local matrix_count
-  matrix_count=$(jq '.matrix | length' "$DROID_DDK_MAPPING_JSON")
+  matrix_count=$(jq '.matrix | length' "$DDK_MAP_JSON")
 
   local available_count=0
   local incomplete_count=0
 
   for ((i=0; i<matrix_count; i++)); do
     local android clang enabled toolchain_kind toolchain_dir
-    enabled=$(jq -r --arg platform "$DROID_DDK_PLATFORM" \
+    enabled=$(jq -r --arg platform "$DDK_PLAT" \
       ".matrix[$i] | ((.platforms // []) | index(\$platform)) != null" \
-      "$DROID_DDK_MAPPING_JSON")
+      "$DDK_MAP_JSON")
     if [[ "$enabled" != "true" ]]; then
       continue
     fi
-    android=$(jq -r ".matrix[$i].android" "$DROID_DDK_MAPPING_JSON")
-    clang=$(jq -r ".matrix[$i].clang" "$DROID_DDK_MAPPING_JSON")
-    toolchain_kind=$(get_platform_toolchain_kind)
+    android=$(jq -r ".matrix[$i].android" "$DDK_MAP_JSON")
+    clang=$(jq -r ".matrix[$i].clang" "$DDK_MAP_JSON")
+    toolchain_kind=$(plat_tool_kind)
 
     # Check if required directories exist
     local src_dir="$DDK_ROOT/src/$android"
-    local kdir_dir="$DDK_ROOT/kdir/$DROID_DDK_PLATFORM/$android"
+    local kdir_dir="$DDK_ROOT/kdir/$DDK_PLAT/$android"
     if [[ "$toolchain_kind" == "aosp-clang" ]]; then
       toolchain_dir="$DDK_ROOT/clang/$clang/bin"
     else
@@ -618,7 +618,7 @@ local_list() {
     echo "No targets found in $DDK_ROOT"
     echo "Please ensure the following directories exist:"
     echo "  - \$DDK_ROOT/src/<android-version>"
-    echo "  - \$DDK_ROOT/kdir/$DROID_DDK_PLATFORM/<android-version>"
+    echo "  - \$DDK_ROOT/kdir/$DDK_PLAT/<android-version>"
     echo "  - 对应宿主平台的工具链目录"
   else
     echo "Summary: $available_count available, $incomplete_count incomplete"
@@ -634,17 +634,17 @@ local_list() {
 #   0 - Success
 #   1 - Target not found in mapping.json
 # Note: jq dependency is checked in configure_mode() for local mode
-get_clang_for_target() {
+target_clang() {
   local target=$1
 
-  if [[ ! -f "$DROID_DDK_MAPPING_JSON" ]]; then
-    echo "Error: mapping.json not found at $DROID_DDK_MAPPING_JSON" >&2
+  if [[ ! -f "$DDK_MAP_JSON" ]]; then
+    echo "Error: mapping.json not found at $DDK_MAP_JSON" >&2
     exit 1
   fi
 
   # Find clang version for the target
   local clang
-  clang=$(jq -r ".matrix[] | select(.android == \"$target\") | .clang" "$DROID_DDK_MAPPING_JSON")
+  clang=$(jq -r ".matrix[] | select(.android == \"$target\") | .clang" "$DDK_MAP_JSON")
 
   if [[ -z "$clang" || "$clang" == "null" ]]; then
     echo "Error: No clang version found for target '$target'" >&2
@@ -654,31 +654,31 @@ get_clang_for_target() {
   echo "$clang"
 }
 
-get_rust_for_target() {
+target_rust() {
   local target=$1
 
-  if [[ ! -f "$DROID_DDK_MAPPING_JSON" ]]; then
+  if [[ ! -f "$DDK_MAP_JSON" ]]; then
     return 0
   fi
 
   local rust
-  rust=$(jq -r ".matrix[] | select(.android == \"$target\") | .rust // empty" "$DROID_DDK_MAPPING_JSON")
+  rust=$(jq -r ".matrix[] | select(.android == \"$target\") | .rust // empty" "$DDK_MAP_JSON")
 
   echo "$rust"
 }
 
-get_platform_toolchain_kind() {
-  jq -r --arg platform "$DROID_DDK_PLATFORM" '.platforms[$platform].toolchainKind // empty' "$DROID_DDK_MAPPING_JSON"
+plat_tool_kind() {
+  jq -r --arg platform "$DDK_PLAT" '.platforms[$platform].toolchainKind // empty' "$DDK_MAP_JSON"
 }
 
 get_ndk_bin() {
   local target=$1
   local ndk root bin
-  ndk=$(jq -r --arg target "$target" '.matrix[] | select(.android == $target) | .ndk // empty' "$DROID_DDK_MAPPING_JSON")
-  root=$(jq -r --arg platform "$DROID_DDK_PLATFORM" --arg ndk "$ndk" '.platforms[$platform].ndks[$ndk].root // empty' "$DROID_DDK_MAPPING_JSON")
-  bin=$(jq -r --arg platform "$DROID_DDK_PLATFORM" --arg ndk "$ndk" '.platforms[$platform].ndks[$ndk].bin // empty' "$DROID_DDK_MAPPING_JSON")
+  ndk=$(jq -r --arg target "$target" '.matrix[] | select(.android == $target) | .ndk // empty' "$DDK_MAP_JSON")
+  root=$(jq -r --arg platform "$DDK_PLAT" --arg ndk "$ndk" '.platforms[$platform].ndks[$ndk].root // empty' "$DDK_MAP_JSON")
+  bin=$(jq -r --arg platform "$DDK_PLAT" --arg ndk "$ndk" '.platforms[$platform].ndks[$ndk].bin // empty' "$DDK_MAP_JSON")
   if [[ -z "$ndk" || -z "$root" || -z "$bin" ]]; then
-    echo "Error: NDK configuration missing for $target on $DROID_DDK_PLATFORM" >&2
+    echo "Error: NDK configuration missing for $target on $DDK_PLAT" >&2
     exit 1
   fi
   printf '%s\n' "$DDK_ROOT/ndk/$root/$bin"
@@ -688,28 +688,28 @@ get_ndk_bin() {
 # Args:
 #   $1 - Android target name
 # Sets exports:
-#   DDK_ORIGINAL_PATH - backup of original PATH
+#   DDK_ORIG_PATH - backup of original PATH
 #   KDIR - kernel source directory
 #   CLANG_PATH - clang binary directory
 #   PATH - prepends CLANG_PATH to PATH
 #   CROSS_COMPILE, ARCH, LLVM, LLVM_IAS - build flags
 # Note:
-#   Call restore_local_env() after use to cleanup
+#   Call reset_local_env() after use to cleanup
 setup_local_env() {
   local target=$1
   local clang rust toolchain_kind rust_kind
 
-  clang=$(get_clang_for_target "$target")
-  rust=$(get_rust_for_target "$target")
-  toolchain_kind=$(get_platform_toolchain_kind)
-  rust_kind=$(jq -r --arg platform "$DROID_DDK_PLATFORM" '.platforms[$platform].rust.kind // empty' "$DROID_DDK_MAPPING_JSON")
+  clang=$(target_clang "$target")
+  rust=$(target_rust "$target")
+  toolchain_kind=$(plat_tool_kind)
+  rust_kind=$(jq -r --arg platform "$DDK_PLAT" '.platforms[$platform].rust.kind // empty' "$DDK_MAP_JSON")
 
   # Backup PATH
-  export DDK_ORIGINAL_PATH="$PATH"
+  export DDK_ORIG_PATH="$PATH"
 
   # Setup DDK environment
   export KERNEL_SRC="$DDK_ROOT/src/$target"
-  export KDIR="$DDK_ROOT/kdir/$DROID_DDK_PLATFORM/$target"
+  export KDIR="$DDK_ROOT/kdir/$DDK_PLAT/$target"
   if [[ "$toolchain_kind" == "aosp-clang" ]]; then
     export CLANG_PATH="$DDK_ROOT/clang/$clang/bin"
   else
@@ -788,11 +788,11 @@ setup_local_env() {
 # Restore environment after local build/clean operations
 # Unsets all variables set by setup_local_env()
 # This ensures the user's environment is not polluted
-restore_local_env() {
+reset_local_env() {
   # Restore PATH
-  if [[ -n "${DDK_ORIGINAL_PATH:-}" ]]; then
-    export PATH="$DDK_ORIGINAL_PATH"
-    unset DDK_ORIGINAL_PATH
+  if [[ -n "${DDK_ORIG_PATH:-}" ]]; then
+    export PATH="$DDK_ORIG_PATH"
+    unset DDK_ORIG_PATH
   fi
 
   # Unset DDK-specific variables
@@ -838,7 +838,7 @@ local_build() {
   fi
 
   local build_result=$?
-  restore_local_env
+  reset_local_env
 
   if [[ $build_result -eq 0 ]]; then
     echo ""
@@ -864,7 +864,7 @@ local_clean() {
   fi
 
   local clean_result=$?
-  restore_local_env
+  reset_local_env
 
   if [[ $clean_result -eq 0 ]]; then
     echo ""
@@ -887,7 +887,7 @@ local_compdb() {
   run_local_make compdb
 
   local compdb_result=$?
-  restore_local_env
+  reset_local_env
 
   if [[ $compdb_result -ne 0 ]]; then
     echo ""
@@ -969,7 +969,7 @@ local_shell() {
   fi
 
   echo ""
-  restore_local_env
+  reset_local_env
   echo "Exited Droid DDK shell"
 }
 
@@ -979,7 +979,7 @@ local_shell() {
 
 run_docker() {
   # run_docker [extra docker args...] -- <cmd...>
-  local docker_args=("${DOCKER_COMMON_ARGS[@]}")
+  local docker_args=("${DOCKER_BASE_ARGS[@]}")
 
   if [[ "$MODULE_MODE" == "true" ]]; then
     docker_args+=(--user "$(id -u):$(id -g)")
@@ -1026,9 +1026,9 @@ cmd_list() {
 
 cmd_list_all() {
   # Use local mapping.json if exists, otherwise download
-  if [[ ! -f "$DROID_DDK_MAPPING_JSON" ]]; then
+  if [[ ! -f "$DDK_MAP_JSON" ]]; then
     echo "Local mapping.json not found, downloading..."
-    if ! download_mapping_json; then
+    if ! dl_map_json; then
       exit 1
     fi
   fi
@@ -1036,12 +1036,12 @@ cmd_list_all() {
   echo "Available Targets (from local mapping.json):"
   echo "---------------------------------------------"
 
-  ensure_dependency jq
+  need_cmd jq
   jq -r '[.matrix[] | select((.platforms // []) | length > 0) | .android] | unique[]' \
-    "$DROID_DDK_MAPPING_JSON" | sed 's/^/  /'
+    "$DDK_MAP_JSON" | sed 's/^/  /'
 }
 
-install_update_file() {
+install_upd() {
   local source_file="$1"
   local destination="$2"
 
@@ -1077,7 +1077,7 @@ update_self() {
     return 1
   fi
 
-  if ! install_update_file "$temp_dir/dddk" "$script_path"; then
+  if ! install_upd "$temp_dir/dddk" "$script_path"; then
     rm -rf "$temp_dir"
     echo "Error: failed to install dddk update" >&2
     return 1
@@ -1089,7 +1089,7 @@ update_self() {
 
 update_mapping() {
   echo "Updating mapping.json..."
-  if download_mapping_json; then
+  if dl_map_json; then
     echo "Successfully updated mapping.json"
     return 0
   else
@@ -1206,7 +1206,7 @@ main() {
 
   case "$CMD" in
     build|clean|shell)
-      resolve_build_dir
+      set_build_dir
       ;;
     compdb)
       if [[ -n "$MODULE_DIR" ]]; then
@@ -1226,7 +1226,7 @@ main() {
 
   case "$CMD" in
     list-all|update) ;;
-    *) resolve_docker_platform ;;
+    *) set_docker_plat ;;
   esac
 
   # Handle commands that don't need TARGET
@@ -1247,7 +1247,7 @@ main() {
 
   # Validate TARGET for commands that need it
   if [[ -z "$TARGET" ]]; then
-    TARGET="$DROID_DDK_VERSION"
+    TARGET="$DDK_VER"
     echo "Using target from .dddk-config: $TARGET"
   fi
 

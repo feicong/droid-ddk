@@ -80,7 +80,7 @@ def platform_config(mapping, platform_name):
         raise ValueError(f"mapping.json缺少平台配置：{platform_name}") from exc
 
 
-def matrix_for_platform(mapping, platform_name, android_ver=None):
+def plat_matrix(mapping, platform_name, android_ver=None):
     """返回指定宿主平台可构建的目标矩阵条目。"""
     entries = [
         item for item in mapping.get("matrix", [])
@@ -110,7 +110,7 @@ def _quote(value):
     return shlex.quote(str(value))
 
 
-def ensure_droid_ddk_root():
+def ensure_ddk_root():
     """确保 /opt/droid-ddk 目录存在并归当前用户所有"""
     if not DDK_ROOT.is_dir():
         print("[+] 创建 /opt/droid-ddk ...")
@@ -143,7 +143,7 @@ def extract_prebuilt(component, name, base_dir, prefix=""):
 
 # ── clang ──────────────────────────────────────────────
 
-def setup_clang_download(branch, version):
+def dl_clang(branch, version):
     dest = DDK_ROOT / "clang" / version
     if dest.is_dir():
         print(f"[!] {version} already exists, skip")
@@ -157,11 +157,11 @@ def setup_clang_download(branch, version):
     os.remove(tarball)
 
 
-def setup_clang_prebuilt(version):
+def prebuilt_clang(version):
     extract_prebuilt("clang", version, DDK_ROOT / "clang")
 
 
-def download_verified(url, destination, expected_sha256):
+def dl_verified(url, destination, expected_sha256):
     destination.parent.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256()
     request = urllib.request.Request(url, headers={"User-Agent": "droid-ddk"})
@@ -245,7 +245,7 @@ def setup_ndk(mapping, platform_name, ndk_version):
     try:
         download_dir.mkdir(parents=True, exist_ok=True)
         print(f"[+] Download NDK from {spec['url']}")
-        download_verified(spec["url"], archive, spec["sha256"])
+        dl_verified(spec["url"], archive, spec["sha256"])
         extract_archive(archive, dest.parent, spec["archiveType"])
     finally:
         archive.unlink(missing_ok=True)
@@ -300,11 +300,11 @@ def setup_arm64_rust(mapping, platform_name, rust_version=None):
             f"bindgen-cli --version {spec['bindgenVersion']} --locked",
             env=env,
         )
-    ensure_arm64_bindgen_wrapper()
+    arm64_bg_wrap()
     return arm64_rust_tools(mapping, platform_name, rust_version)
 
 
-def ensure_arm64_bindgen_wrapper():
+def arm64_bg_wrap():
     """创建不继承目录形式CLANG_PATH的bindgen包装器。"""
     cargo_bindgen = DDK_ROOT / ".cargo" / "bin" / "bindgen"
     if not cargo_bindgen.is_file():
@@ -331,7 +331,7 @@ def arm64_rust_tools(mapping, platform_name, rust_version=None):
     cargo_bindgen = DDK_ROOT / ".cargo" / "bin" / "bindgen"
     if not rustup.is_file() or not cargo.is_file() or not cargo_bindgen.is_file():
         raise RuntimeError("ARM64 Rust工具链未安装，请先运行setup-toolchain")
-    bindgen = ensure_arm64_bindgen_wrapper()
+    bindgen = arm64_bg_wrap()
     version = spec["version"]
     rustc = Path(capture(f"{_quote(rustup)} which --toolchain {version} rustc", env=env))
     rustfmt = Path(capture(f"{_quote(rustup)} which --toolchain {version} rustfmt", env=env))
@@ -350,7 +350,7 @@ def arm64_rust_tools(mapping, platform_name, rust_version=None):
 
 # ── rust ───────────────────────────────────────────────
 
-def _install_prebuilt_bindgen(rust_root, bindgen_version):
+def _inst_bg(rust_root, bindgen_version):
     if not bindgen_version:
         return
     cargo = rust_root / "bin" / "cargo"
@@ -370,13 +370,13 @@ def _install_prebuilt_bindgen(rust_root, bindgen_version):
         raise RuntimeError(f"bindgen安装后不存在：{bindgen}")
 
 
-def setup_rust_download(
+def dl_rust(
     version, branch, repo, archive_path=None, bindgen_version=None
 ):
     ver_num = version.removeprefix("rust-")
     dest = DDK_ROOT / "rust" / version
     if dest.is_dir():
-        _install_prebuilt_bindgen(dest, bindgen_version)
+        _inst_bg(dest, bindgen_version)
         print(f"[!] {version} already exists, skip")
         return
     archive_path = archive_path or ver_num
@@ -390,14 +390,14 @@ def setup_rust_download(
     dest.mkdir(parents=True, exist_ok=True)
     run(f"tar xzf {tarball} -C {dest}")
     os.remove(tarball)
-    _install_prebuilt_bindgen(dest, bindgen_version)
+    _inst_bg(dest, bindgen_version)
 
 
-def setup_rust_prebuilt(version):
+def prebuilt_rust(version):
     extract_prebuilt("rust", version, DDK_ROOT / "rust")
 
 
-def prebuilt_rust_tools(rust_version):
+def pre_rust_tools(rust_version):
     rust_root = DDK_ROOT / "rust" / rust_version
     tools = {
         "rustc": rust_root / "bin" / "rustc",
@@ -413,7 +413,7 @@ def prebuilt_rust_tools(rust_version):
 
 # ── src ────────────────────────────────────────────────
 
-def setup_source_download(name, branch=None):
+def dl_source(name, branch=None):
     if not branch:
         branch = name
     dest = DDK_ROOT / "src" / name
@@ -424,7 +424,7 @@ def setup_source_download(name, branch=None):
     run(f"git clone https://android.googlesource.com/kernel/common -b {branch} --depth 1 {dest}")
 
 
-def setup_source_prebuilt(name):
+def prebuilt_source(name):
     extract_prebuilt("src", name, DDK_ROOT / "src", prefix="src.")
 
 
@@ -447,7 +447,7 @@ def toolchain_bin(mapping, platform_name, clang_version, ndk_version=None):
     return DDK_ROOT / "ndk" / spec["root"] / spec["bin"]
 
 
-def kernel_make_command(env, args):
+def kmake_cmd(env, args):
     """将会被内核 Makefile 覆盖的工具变量作为命令行变量传入。"""
     assignments = []
     for name in ("RUSTC", "RUSTFMT", "BINDGEN", "RUST_LIB_SRC", "HOSTCFLAGS"):
@@ -464,7 +464,7 @@ def _make_kernel_env(
     clang_version,
     rust_version=None,
     ndk_version=None,
-    kernel_host_cflags=None,
+    khost_cflags=None,
 ):
     """构造内核编译所需的环境变量"""
     platform = platform_config(mapping, platform_name)
@@ -485,7 +485,7 @@ def _make_kernel_env(
         if libclang_path:
             env["LIBCLANG_PATH"] = libclang_path
         host_cflags = " ".join(
-            filter(None, (platform.get("hostCFlags"), kernel_host_cflags))
+            filter(None, (platform.get("hostCFlags"), khost_cflags))
         )
         if host_cflags:
             env["HOSTCFLAGS"] = " ".join(filter(None, (env.get("HOSTCFLAGS"), host_cflags)))
@@ -512,7 +512,7 @@ def _make_kernel_env(
                 "RUST_LIB_SRC": str(rust_tools["rust_src"]),
             })
         elif rust_version:
-            rust_tools = prebuilt_rust_tools(rust_version)
+            rust_tools = pre_rust_tools(rust_version)
             path_parts.append(str(rust_tools["rustc"].parent))
             env.update({
                 "RUSTC": str(rust_tools["rustc"]),
@@ -529,9 +529,9 @@ def _make_kernel_env(
     return env
 
 
-def _configure_kernel(src_path, out_path_abs, env, lto=None, android_branch=None, require_rust=False):
+def _config_kernel(src_path, out_path_abs, env, lto=None, android_branch=None, require_rust=False):
     """defconfig + LTO 配置"""
-    run(kernel_make_command(env, f"O={_quote(out_path_abs)} gki_defconfig"), cwd=src_path, env=env)
+    run(kmake_cmd(env, f"O={_quote(out_path_abs)} gki_defconfig"), cwd=src_path, env=env)
 
     scripts_config = src_path / "scripts" / "config"
     config_file = out_path_abs / ".config"
@@ -544,19 +544,19 @@ def _configure_kernel(src_path, out_path_abs, env, lto=None, android_branch=None
 
     if android_branch in ("android16-6.12", "android17-6.12"):
         run(f"{scripts_config} --file {config_file} -e CFI_ICALL_NORMALIZE_INTEGERS", env=env)
-    run(kernel_make_command(env, f"O={_quote(out_path_abs)} olddefconfig"), cwd=src_path, env=env)
+    run(kmake_cmd(env, f"O={_quote(out_path_abs)} olddefconfig"), cwd=src_path, env=env)
     if require_rust:
-        run(kernel_make_command(env, f"O={_quote(out_path_abs)} rustavailable"), cwd=src_path, env=env)
+        run(kmake_cmd(env, f"O={_quote(out_path_abs)} rustavailable"), cwd=src_path, env=env)
 
 
-def build_kernel_start(
+def start_kbuild(
     mapping,
     platform_name,
     clang_version,
     android_branch,
     rust_version=None,
     ndk_version=None,
-    kernel_host_cflags=None,
+    khost_cflags=None,
     lto=None,
     build_proc=None,
 ):
@@ -579,11 +579,11 @@ def build_kernel_start(
         clang_version,
         rust_version,
         ndk_version,
-        kernel_host_cflags,
+        khost_cflags,
     )
     out_path_abs = out_path.resolve()
     out_path.mkdir(parents=True, exist_ok=True)
-    _configure_kernel(
+    _config_kernel(
         src_path,
         out_path_abs,
         env,
@@ -595,7 +595,7 @@ def build_kernel_start(
     if build_proc is None:
         build_proc = os.cpu_count() or 1
 
-    cmd = kernel_make_command(env, f"O={_quote(out_path_abs)} -j{build_proc}")
+    cmd = kmake_cmd(env, f"O={_quote(out_path_abs)} -j{build_proc}")
     print(f"  > {cmd}")
     proc = subprocess.Popen(
         cmd, shell=True, cwd=src_path, env=env,
@@ -605,14 +605,14 @@ def build_kernel_start(
     return proc, android_branch
 
 
-def build_kernel_modules_prepare(
+def kbuild_modprep(
     mapping,
     platform_name,
     clang_version,
     android_branch,
     rust_version=None,
     ndk_version=None,
-    kernel_host_cflags=None,
+    khost_cflags=None,
     lto=None,
     build_proc=None,
 ):
@@ -635,11 +635,11 @@ def build_kernel_modules_prepare(
         clang_version,
         rust_version,
         ndk_version,
-        kernel_host_cflags,
+        khost_cflags,
     )
     out_path_abs = out_path.resolve()
     out_path.mkdir(parents=True, exist_ok=True)
-    _configure_kernel(
+    _config_kernel(
         src_path,
         out_path_abs,
         env,
@@ -651,7 +651,7 @@ def build_kernel_modules_prepare(
     if build_proc is None:
         build_proc = os.cpu_count() or 1
 
-    run(kernel_make_command(env, f"O={_quote(out_path_abs)} modules_prepare"), cwd=src_path, env=env)
+    run(kmake_cmd(env, f"O={_quote(out_path_abs)} modules_prepare"), cwd=src_path, env=env)
 
 
 HEADER_SUFFIXES = {".h", ".hpp", ".hxx", ".h++", ".hh"}
@@ -717,14 +717,14 @@ def build_kernels(mapping, platform_name, matrix_list, lto=None, build_proc=None
         if not clang_ver or not android_ver:
             continue
 
-        result = build_kernel_start(
+        result = start_kbuild(
             mapping,
             platform_name,
             clang_ver,
             android_ver,
             rust_version=rust_ver,
             ndk_version=ndk_ver,
-            kernel_host_cflags=item.get("hostCFlags"),
+            khost_cflags=item.get("hostCFlags"),
             lto=lto or item.get("lto"),
             build_proc=build_proc,
         )
@@ -773,9 +773,9 @@ def build_kernels(mapping, platform_name, matrix_list, lto=None, build_proc=None
 
 # ── 子命令 ─────────────────────────────────────────────
 
-def filter_toolchains(mapping, platform_name, android_ver=None):
+def filter_tools(mapping, platform_name, android_ver=None):
     """按宿主平台筛选目标，并提取其工具链版本。"""
-    matrix_list = matrix_for_platform(mapping, platform_name, android_ver)
+    matrix_list = plat_matrix(mapping, platform_name, android_ver)
     if android_ver and not matrix_list:
         print(f"[x] {platform_name}不支持android版本: {android_ver}")
         sys.exit(1)
@@ -794,11 +794,11 @@ def resolve_platform(mapping, args):
     return platform_name
 
 
-def cmd_setup_toolchain(args):
+def cmd_setup_tools(args):
     mapping = load_mapping(args.map_file)
-    ensure_droid_ddk_root()
+    ensure_ddk_root()
     platform_name = resolve_platform(mapping, args)
-    matrix_list, clang_list, rust_list = filter_toolchains(
+    matrix_list, clang_list, rust_list = filter_tools(
         mapping, platform_name, args.android
     )
     if platform_config(mapping, platform_name)["toolchainKind"] == "android-ndk":
@@ -818,9 +818,9 @@ def cmd_setup_toolchain(args):
         else:
             for item in rust_list:
                 if args.source == "prebuilt":
-                    setup_rust_prebuilt(item["version"])
+                    prebuilt_rust(item["version"])
                 else:
-                    setup_rust_download(
+                    dl_rust(
                         item["version"],
                         item["branch"],
                         item["repo"],
@@ -831,18 +831,18 @@ def cmd_setup_toolchain(args):
     print("[+] Setup clang")
     for item in clang_list:
         if args.source == "prebuilt":
-            setup_clang_prebuilt(item["version"])
+            prebuilt_clang(item["version"])
         else:
-            setup_clang_download(item["branch"], item["version"])
+            dl_clang(item["branch"], item["version"])
     print("[+] Setup rust")
     bindgen_version = (
         platform_config(mapping, platform_name).get("rust", {}).get("bindgenVersion")
     )
     for item in rust_list:
         if args.source == "prebuilt":
-            setup_rust_prebuilt(item["version"])
+            prebuilt_rust(item["version"])
         else:
-            setup_rust_download(
+            dl_rust(
                 item["version"],
                 item["branch"],
                 item["repo"],
@@ -853,9 +853,9 @@ def cmd_setup_toolchain(args):
 
 def cmd_setup_src(args):
     mapping = load_mapping(args.map_file)
-    ensure_droid_ddk_root()
+    ensure_ddk_root()
     platform_name = resolve_platform(mapping, args)
-    matrix_list = matrix_for_platform(mapping, platform_name, args.android)
+    matrix_list = plat_matrix(mapping, platform_name, args.android)
     if args.android and not matrix_list:
         print(f"[x] {platform_name}不支持android版本: {args.android}")
         sys.exit(1)
@@ -867,9 +867,9 @@ def cmd_setup_src(args):
     print("[+] Setup kernel source")
     for item in android_list:
         if args.source == "prebuilt":
-            setup_source_prebuilt(item["name"])
+            prebuilt_source(item["name"])
         else:
-            setup_source_download(item["name"], item.get("branch"))
+            dl_source(item["name"], item.get("branch"))
 
 
 def cmd_build(args):
@@ -877,7 +877,7 @@ def cmd_build(args):
     mapping = load_mapping(args.map_file)
     platform_name = resolve_platform(mapping, args)
 
-    matrix_list = matrix_for_platform(mapping, platform_name, args.android)
+    matrix_list = plat_matrix(mapping, platform_name, args.android)
     if args.android and not matrix_list:
         print(f"[x] {platform_name}不支持android版本: {args.android}")
         sys.exit(1)
@@ -903,14 +903,14 @@ def cmd_build(args):
             android_ver = item.get("android")
             rust_ver = item.get("rust")
             if clang_ver and android_ver:
-                build_kernel_modules_prepare(
+                kbuild_modprep(
                     mapping,
                     platform_name,
                     clang_ver,
                     android_ver,
                     rust_version=rust_ver,
                     ndk_version=item.get("ndk"),
-                    kernel_host_cflags=item.get("hostCFlags"),
+                    khost_cflags=item.get("hostCFlags"),
                     lto=args.lto or item.get("lto"),
                     build_proc=args.jobs,
                 )
@@ -939,7 +939,7 @@ def cmd_rebuild(args):
                 print(f"[+] Removing {p}")
                 shutil.rmtree(p)
 
-    matrix_list = matrix_for_platform(mapping, platform_name, args.android)
+    matrix_list = plat_matrix(mapping, platform_name, args.android)
     if args.android and not matrix_list:
         print(f"[x] {platform_name}不支持android版本: {args.android}")
         sys.exit(1)
@@ -1006,7 +1006,7 @@ def main():
 
     commands = {
         "build": cmd_build,
-        "setup-toolchain": cmd_setup_toolchain,
+        "setup-toolchain": cmd_setup_tools,
         "setup-src": cmd_setup_src,
         "rebuild": cmd_rebuild,
     }

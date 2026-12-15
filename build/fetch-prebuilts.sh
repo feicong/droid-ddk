@@ -17,7 +17,7 @@ HOST_PLATFORM=""
 TARGET=""
 FETCH_KDIR_MIN=false
 FETCH_ALL_RUST=false
-FETCH_TARGET_RUST=""
+FETCH_TGT_RUST=""
 declare -a RUST_VERSIONS=()
 
 usage() {
@@ -60,7 +60,7 @@ require_value() {
     [[ -n "$value" ]] || fail "$option requires a value"
 }
 
-validate_host_platform() {
+check_host_plat() {
     case "$HOST_PLATFORM" in
         linux-amd64|linux-arm64) ;;
         *) fail "--host-platform must be linux-amd64 or linux-arm64" ;;
@@ -102,7 +102,7 @@ download_asset() {
     mv "$temporary" "$destination"
 }
 
-target_supports_platform() {
+tgt_has_plat() {
     jq -e --arg target "$TARGET" --arg platform "$HOST_PLATFORM" '
         any(.matrix[]; .android == $target and ((.platforms // []) | index($platform)))
     ' "$MAP_FILE" >/dev/null
@@ -137,7 +137,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --target-rust)
             require_value "$1" "${2:-}"
-            FETCH_TARGET_RUST="$2"
+            FETCH_TGT_RUST="$2"
             shift
             ;;
         --rust)
@@ -179,13 +179,13 @@ done
 [[ -f "$MAP_FILE" ]] || fail "mapping.json not found: $MAP_FILE"
 mkdir -p "$PREBUILTS_DIR"
 
-if [[ -n "$TARGET" || "$FETCH_KDIR_MIN" == true || "$FETCH_ALL_RUST" == true || -n "$FETCH_TARGET_RUST" ]]; then
+if [[ -n "$TARGET" || "$FETCH_KDIR_MIN" == true || "$FETCH_ALL_RUST" == true || -n "$FETCH_TGT_RUST" ]]; then
     [[ -n "$HOST_PLATFORM" ]] || fail "--host-platform is required"
-    validate_host_platform
+    check_host_plat
 fi
 
 if [[ -n "$TARGET" ]]; then
-    target_supports_platform || fail "$TARGET is not supported on $HOST_PLATFORM"
+    tgt_has_plat || fail "$TARGET is not supported on $HOST_PLATFORM"
     download_asset "src.${TARGET}.tar.zst" \
         "$PREBUILTS_DIR/src/src.${TARGET}.tar.zst"
     download_asset "kdir.${HOST_PLATFORM}.${TARGET}.tar.zst" \
@@ -209,15 +209,15 @@ if [[ "$FETCH_ALL_RUST" == true ]]; then
     ' "$MAP_FILE")
 fi
 
-if [[ -n "$FETCH_TARGET_RUST" ]]; then
-    if ! jq -e --arg target "$FETCH_TARGET_RUST" --arg platform "$HOST_PLATFORM" '
+if [[ -n "$FETCH_TGT_RUST" ]]; then
+    if ! jq -e --arg target "$FETCH_TGT_RUST" --arg platform "$HOST_PLATFORM" '
         any(.matrix[]; .android == $target and ((.platforms // []) | index($platform)))
     ' "$MAP_FILE" >/dev/null; then
-        fail "$FETCH_TARGET_RUST is not supported on $HOST_PLATFORM"
+        fail "$FETCH_TGT_RUST is not supported on $HOST_PLATFORM"
     fi
     while IFS= read -r version; do
         [[ -n "$version" ]] && add_rust_version "$version"
-    done < <(jq -r --arg target "$FETCH_TARGET_RUST" --arg platform "$HOST_PLATFORM" '
+    done < <(jq -r --arg target "$FETCH_TGT_RUST" --arg platform "$HOST_PLATFORM" '
         [.matrix[]
          | select(.android == $target and ((.platforms // []) | index($platform)))
          | .rust // empty]
@@ -231,7 +231,7 @@ for version in "${RUST_VERSIONS[@]-}"; do
         "$PREBUILTS_DIR/rust/${version}.tar.zst"
 done
 
-if [[ -z "$TARGET" && -z "$FETCH_TARGET_RUST" && -z "${RUST_VERSIONS[*]-}" ]]; then
+if [[ -z "$TARGET" && -z "$FETCH_TGT_RUST" && -z "${RUST_VERSIONS[*]-}" ]]; then
     fail "select --target and/or --all-rust/--rust"
 fi
 

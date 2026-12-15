@@ -4,8 +4,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MAPPING_FILE="${MAPPING_FILE:-$SCRIPT_DIR/../mapping.json}"
-SRC_REGISTRY_TYPE=""
-DST_REGISTRY_TYPE=""
+SRC_REG_TYPE=""
+DST_REG_TYPE=""
 PROJECT="all"
 TAG_FILTER=""
 USE_DATE=""
@@ -93,8 +93,8 @@ sync_project() {
     local project="$1"
     local src_image
     local dst_image
-    src_image=$(registry_image "$project" "$SRC_REGISTRY_TYPE")
-    dst_image=$(registry_image "$project" "$DST_REGISTRY_TYPE")
+    src_image=$(registry_image "$project" "$SRC_REG_TYPE")
+    dst_image=$(registry_image "$project" "$DST_REG_TYPE")
 
     if [[ -n "$TAG_FILTER" ]]; then
         sync_image "$src_image" "$dst_image" "$TAG_FILTER"
@@ -112,12 +112,12 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         -s|--src)
             [[ $# -ge 2 ]] || fail "$1 requires a value"
-            SRC_REGISTRY_TYPE="$2"
+            SRC_REG_TYPE="$2"
             shift 2
             ;;
         -d|--dst)
             [[ $# -ge 2 ]] || fail "$1 requires a value"
-            DST_REGISTRY_TYPE="$2"
+            DST_REG_TYPE="$2"
             shift 2
             ;;
         -p|--project)
@@ -161,8 +161,8 @@ done
 
 require_command jq
 [[ -f "$MAPPING_FILE" ]] || fail "mapping file not found: $MAPPING_FILE"
-[[ -n "$SRC_REGISTRY_TYPE" ]] || fail "source registry is required"
-[[ -n "$DST_REGISTRY_TYPE" ]] || fail "destination registry is required"
+[[ -n "$SRC_REG_TYPE" ]] || fail "source registry is required"
+[[ -n "$DST_REG_TYPE" ]] || fail "destination registry is required"
 [[ -z "$USE_DATE" || -z "$NEW_DATE" ]] || fail "--date and --new-date are mutually exclusive"
 
 case "$PROJECT" in
