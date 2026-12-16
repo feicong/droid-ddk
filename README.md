@@ -13,8 +13,10 @@
 | `android16-6.12` | `android16-6.12-lts` | r29 |
 | `android17-6.12` | `android16-6.12-lts` | r29 |
 | `android17-6.18` | `android17-6.18-lts` | r29 |
+| `android18-6.18` | `android17-6.18-lts` | r29 |
+| `android18-7.3` | `android18-7.3-lts` | r29 |
 
-`android15-6.1`、`android16-6.6`与`android17-6.12`用于在较新安卓系统上继续匹配上一代ACK内核。选择目标时以设备`uname -r`中的ACK主版本和内核版本为准。
+`android15-6.1`、`android16-6.6`、`android17-6.12`与`android18-6.18`用于在较新安卓系统上继续匹配上一代ACK内核。选择目标时以设备`uname -r`中的ACK主版本和内核版本为准。
 
 ## 安装`dddk`
 
@@ -27,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/feicong/droid-ddk/main/host/install
 也可直接创建项目配置：
 
 ```ini
-version=android17-6.18
+version=android18-7.3
 mode=docker
 source=github
 slim=true
@@ -38,7 +40,7 @@ slim=true
 ```bash
 dddk update
 dddk list-all
-dddk pull --target android17-6.18
+dddk pull --target android18-7.3
 dddk list
 ```
 
@@ -54,7 +56,7 @@ obj-m += my_driver.o
 
 ```bash
 MODULE_DIR="$PWD/my-driver"
-TARGET=android17-6.18
+TARGET=android18-7.3
 
 dddk pull --target "$TARGET"
 dddk build --target "$TARGET" --module "$MODULE_DIR"
@@ -96,7 +98,7 @@ jobs:
     steps:
       - uses: feicong/android-kernel-build-action@v2
         with:
-          tag: android17-6.18
+          tag: android18-7.3
           arch: aarch64
           module-path: hello-ko
           module-name: hello-ko

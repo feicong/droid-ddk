@@ -88,3 +88,20 @@ grep -Fq 'Using target from .dddk-config: android16-6.12' "$TEST_DIR/build.stdou
 	fail 'project config version was not selected as the default target'
 grep -Fq 'ghcr.io/feicong/droid-ddk-min:android16-6.12' "$TEST_DIR/docker.log" || \
 	fail 'slim project config was not used for the build image'
+
+printf 'version=android18-7.3\nmode=docker\nsource=github\nslim=true\n' > "$DDK_PROJ_CFG"
+load_proj_cfg
+assert_eq "$DDK_VER" android18-7.3
+assert_eq "$DROID_DDK_SLIM" true
+: > "$TEST_DIR/docker.log"
+(
+	cd "$TEST_DIR/project"
+	DDDK_DOCKER_LOG="$TEST_DIR/docker.log" \
+		PATH="$TEST_DIR/bin:$PATH" \
+		HOME="$HOME" \
+		"$ROOT/scripts/dddk" build > "$TEST_DIR/build-a18.stdout"
+)
+grep -Fq 'Using target from .dddk-config: android18-7.3' "$TEST_DIR/build-a18.stdout" || \
+	fail 'android18-7.3 project config version was not selected'
+grep -Fq 'ghcr.io/feicong/droid-ddk-min:android18-7.3' "$TEST_DIR/docker.log" || \
+	fail 'android18-7.3 slim image was not selected'

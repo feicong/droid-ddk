@@ -13,8 +13,10 @@
 | `android16-6.12` | `android16-6.12-lts` | r29 |
 | `android17-6.12` | `android16-6.12-lts` | r29 |
 | `android17-6.18` | `android17-6.18-lts` | r29 |
+| `android18-6.18` | `android17-6.18-lts` | r29 |
+| `android18-7.3` | `android18-7.3-lts` | r29 |
 
-`android15-6.1`, `android16-6.6`, and `android17-6.12` keep the previous ACK generation available for newer Android releases. Select a target that matches the ACK generation and kernel version reported by the device's `uname -r`.
+`android15-6.1`, `android16-6.6`, `android17-6.12`, and `android18-6.18` keep the previous ACK generation available for newer Android releases. Select a target that matches the ACK generation and kernel version reported by the device's `uname -r`.
 
 ## Install `dddk`
 
@@ -27,7 +29,7 @@ On first use, `dddk` creates `.dddk-config` in the current project directory. Im
 The project configuration can also be created directly:
 
 ```ini
-version=android17-6.18
+version=android18-7.3
 mode=docker
 source=github
 slim=true
@@ -38,7 +40,7 @@ slim=true
 ```bash
 dddk update
 dddk list-all
-dddk pull --target android17-6.18
+dddk pull --target android18-7.3
 dddk list
 ```
 
@@ -54,7 +56,7 @@ Use the full image to build, clean, or open the build environment:
 
 ```bash
 MODULE_DIR="$PWD/my-driver"
-TARGET=android17-6.18
+TARGET=android18-7.3
 
 dddk pull --target "$TARGET"
 dddk build --target "$TARGET" --module "$MODULE_DIR"
@@ -96,7 +98,7 @@ jobs:
     steps:
       - uses: feicong/android-kernel-build-action@v2
         with:
-          tag: android17-6.18
+          tag: android18-7.3
           arch: aarch64
           module-path: hello-ko
           module-name: hello-ko

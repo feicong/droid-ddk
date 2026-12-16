@@ -9,21 +9,21 @@
 | `droid-ddk` | 内核源码与完整 kdir |
 | `droid-ddk-min` | 内核源码与精简 kdir |
 
-ARM64 Linux 宿主机下载 SnowNF ARM64 NDK，x86_64 Linux 宿主机下载 Google 官方 x86_64 NDK。Android 14、15 使用 r25c，Android 16、17 使用 r29。
+ARM64 Linux 宿主机下载 SnowNF ARM64 NDK，x86_64 Linux 宿主机下载 Google 官方 x86_64 NDK。Android 14、15 使用 r25c，Android 16、17、18 使用 r29。
 
 ```bash
 make -C docker list
 make -C docker builder
 make -C docker toolchains
-make -C docker build VER=android17-6.18
-make -C docker build-min VER=android17-6.18
+make -C docker build VER=android18-7.3
+make -C docker build-min VER=android18-7.3
 ```
 
 默认仓库为 `docker.io/fsx199`。推送镜像时设置 `PUSH=1`：
 
 ```bash
 make -C docker toolchains PUSH=1
-make -C docker build VER=android17-6.18 PUSH=1
+make -C docker build VER=android18-7.3 PUSH=1
 ```
 
 `PLAT=linux/arm64` 对应 `linux-arm64` 产物，`PLAT=linux/amd64` 对应 `linux-amd64` 产物。平台值应与执行构建的宿主架构一致。

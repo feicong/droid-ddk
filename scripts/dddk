@@ -160,7 +160,7 @@ Commands:
   update                                      Update the standalone dddk command
 
 Options:
-  --target, -t   image tag like 'android17-6.18'
+  --target, -t   image tag like 'android18-7.3'
                  (Priority: command arg > version in .dddk-config)
   --env, -e      pass environment variable (can be used multiple times)
                  Example: --env CONFIG_FOO=y -e CONFIG_BAR=n
@@ -176,20 +176,20 @@ Target Resolution:
 Examples:
   $prog list
   $prog list-all
-  $prog pull android17-6.18
-  $prog pull --target android17-6.18
-  $prog build android17-6.18 -- CFLAGS=-O2
-  $prog build --target android17-6.18 -- CFLAGS=-O2
-  $prog clean -t android17-6.18
-  $prog compdb android17-6.18
-  $prog build -t android17-6.18 -m ./my-driver -- -j8
-  $prog clean -t android17-6.18 -m ./my-driver
-  $prog shell android17-6.18
+  $prog pull android18-7.3
+  $prog pull --target android18-7.3
+  $prog build android18-7.3 -- CFLAGS=-O2
+  $prog build --target android18-7.3 -- CFLAGS=-O2
+  $prog clean -t android18-7.3
+  $prog compdb android18-7.3
+  $prog build -t android18-7.3 -m ./my-driver -- -j8
+  $prog clean -t android18-7.3 -m ./my-driver
+  $prog shell android18-7.3
   $prog update
 
   # Using environment variables:
-  $prog build android17-6.18 --env CONFIG_FOO=y -e CONFIG_BAR=n
-  $prog shell -t android17-6.18 --env DEBUG=1
+  $prog build android18-7.3 --env CONFIG_FOO=y -e CONFIG_BAR=n
+  $prog shell -t android18-7.3 --env DEBUG=1
 
   # Using the version in .dddk-config:
   $prog build    # Uses the configured version
@@ -489,7 +489,7 @@ set_build_dir() {
 #   $@ - command and arguments (first arg is command name)
 # Sets globals:
 #   CMD - the command name (e.g., build, clean, shell)
-#   TARGET - the build target (e.g., android17-6.18)
+#   TARGET - the build target (e.g., android18-7.3)
 #   MAKE_ARGS - array of additional make arguments
 parse_args() {
   CMD=$1
@@ -627,7 +627,7 @@ local_list() {
 
 # Get the corresponding clang version for a given Android target
 # Args:
-#   $1 - Android target name (e.g., android17-6.18)
+#   $1 - Android target name (e.g., android18-7.3)
 # Returns:
 #   Echoes the clang version string (e.g., clang-r416183b)
 # Exit codes:

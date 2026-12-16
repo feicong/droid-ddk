@@ -544,6 +544,9 @@ def _config_kernel(src_path, out_path_abs, env, lto=None, android_branch=None, r
 
     if android_branch in ("android16-6.12", "android17-6.12"):
         run(f"{scripts_config} --file {config_file} -e CFI_ICALL_NORMALIZE_INTEGERS", env=env)
+    if android_branch in ("android18-6.18", "android18-7.3"):
+        # NDK Clang与rustc内置LLVM小版本不一致时，内联C辅助函数触发llvm-link位码不兼容
+        run(f"{scripts_config} --file {config_file} -d RUST_INLINE_HELPERS", env=env)
     run(kmake_cmd(env, f"O={_quote(out_path_abs)} olddefconfig"), cwd=src_path, env=env)
     if require_rust:
         run(kmake_cmd(env, f"O={_quote(out_path_abs)} rustavailable"), cwd=src_path, env=env)
@@ -651,7 +654,11 @@ def kbuild_modprep(
     if build_proc is None:
         build_proc = os.cpu_count() or 1
 
-    run(kmake_cmd(env, f"O={_quote(out_path_abs)} modules_prepare"), cwd=src_path, env=env)
+    run(
+        kmake_cmd(env, f"O={_quote(out_path_abs)} -j{build_proc} modules_prepare"),
+        cwd=src_path,
+        env=env,
+    )
 
 
 HEADER_SUFFIXES = {".h", ".hpp", ".hxx", ".h++", ".hh"}
@@ -971,7 +978,7 @@ def add_source_arg(parser):
 
 def add_android_arg(parser):
     parser.add_argument("--android", type=str, default=None,
-                        help="仅操作指定的 android 版本 (如 android16-6.12)")
+                        help="仅操作指定的 android 版本 (如 android18-7.3)")
 
 
 def main():

@@ -219,6 +219,8 @@ class BuildDdkTest(unittest.TestCase):
                 "android16-6.12",
                 "android17-6.12",
                 "android17-6.18",
+                "android18-6.18",
+                "android18-7.3",
             },
         )
 
@@ -248,6 +250,8 @@ class BuildDdkTest(unittest.TestCase):
                 "android16-6.12",
                 "android17-6.12",
                 "android17-6.18",
+                "android18-6.18",
+                "android18-7.3",
             ],
         )
         branches = {
@@ -257,6 +261,8 @@ class BuildDdkTest(unittest.TestCase):
         self.assertEqual(branches["android15-6.1"], "android14-6.1-lts")
         self.assertEqual(branches["android16-6.6"], "android15-6.6-lts")
         self.assertEqual(branches["android17-6.12"], "android16-6.12-lts")
+        self.assertEqual(branches["android18-6.18"], "android17-6.18-lts")
+        self.assertEqual(branches["android18-7.3"], "android18-7.3-lts")
 
     def test_dl_source(self):
         with patch.object(BUILD, "run") as run:
@@ -285,6 +291,8 @@ class BuildDdkTest(unittest.TestCase):
                 "android16-6.12",
                 "android17-6.12",
                 "android17-6.18",
+                "android18-6.18",
+                "android18-7.3",
             },
         )
 
@@ -430,6 +438,90 @@ class BuildDdkTest(unittest.TestCase):
         wrapper = BUILD.arm64_bg_wrap()
         self.assertTrue(wrapper.stat().st_mode & 0o111)
         self.assertIn("unset CLANG_PATH", wrapper.read_text())
+
+    def test_a18_rust(self):
+        rust = BUILD.arm64_rust_spec(
+            self.mapping, "linux-arm64", "rust-1.98.1"
+        )
+        self.assertEqual(rust["version"], "1.98.1")
+        self.assertEqual(rust["bindgenVersion"], "0.72.1")
+
+        spec = next(
+            item
+            for item in self.mapping["rust"]
+            if item["version"] == "rust-1.98.1"
+        )
+        with patch.object(BUILD, "run") as run_mock, patch.object(
+            BUILD.os, "remove"
+        ), patch.object(BUILD, "_inst_bg") as inst_bg:
+            BUILD.dl_rust(
+                spec["version"],
+                spec["branch"],
+                spec["repo"],
+                spec.get("archivePath"),
+                self.mapping["platforms"]["linux-amd64"]["rust"][
+                    "bindgenVersion"
+                ],
+            )
+        self.assertIn(
+            "/main-kernel-2027/1.98.1.p1.tar.gz",
+            run_mock.call_args_list[0].args[0],
+        )
+        inst_bg.assert_called_once_with(
+            BUILD.DDK_ROOT / "rust" / "rust-1.98.1", "0.72.1"
+        )
+
+    def test_a18_inline(self):
+        for target in ("android18-6.18", "android18-7.3"):
+            with self.subTest(target=target), patch.object(BUILD, "run") as run:
+                BUILD._config_kernel(
+                    Path("/kernel/src"),
+                    Path("/kernel/out"),
+                    {},
+                    android_branch=target,
+                )
+            commands = "\n".join(call.args[0] for call in run.call_args_list)
+            self.assertIn("-d RUST_INLINE_HELPERS", commands)
+
+        with patch.object(BUILD, "run") as run:
+            BUILD._config_kernel(
+                Path("/kernel/src"),
+                Path("/kernel/out"),
+                {},
+                android_branch="android17-6.18",
+            )
+        commands = "\n".join(call.args[0] for call in run.call_args_list)
+        self.assertNotIn("RUST_INLINE_HELPERS", commands)
+
+    def test_a18_ndk29(self):
+        arm_bin = (
+            BUILD.DDK_ROOT
+            / "ndk"
+            / "r29"
+            / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+        )
+        amd_bin = (
+            BUILD.DDK_ROOT
+            / "ndk"
+            / "android-ndk-r29"
+            / "toolchains/llvm/prebuilt/linux-x86_64/bin"
+        )
+        self.assertEqual(
+            BUILD.toolchain_bin(
+                self.mapping, "linux-arm64", "clang-r596125", "r29"
+            ),
+            arm_bin,
+        )
+        self.assertEqual(
+            BUILD.toolchain_bin(
+                self.mapping, "linux-amd64", "clang-r596125", "r29"
+            ),
+            amd_bin,
+        )
+        self.assertEqual(
+            BUILD.kdir_path(BUILD.DDK_ROOT, "linux-arm64", "android18-7.3"),
+            BUILD.DDK_ROOT / "kdir/linux-arm64/android18-7.3",
+        )
 
 
 if __name__ == "__main__":
