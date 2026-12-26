@@ -5,22 +5,27 @@ set -euo pipefail
 # ============================================================================
 # Droid DDK - Driver Development Kit Manager
 # ============================================================================
-# A unified tool for building Android kernel modules using Docker containers
-# or local Droid DDK installations.
+# A unified tool for building Android kernel modules using zero-Docker
+# go-linux isolation (default), Docker containers, or local Droid DDK.
 #
 # Features:
-#   - Dual mode: local (native) and docker (containerized) builds
+#   - Triple mode: golinux (zero-Docker default), docker, and local
 #   - Multiple image sources: GitHub, Docker Hub, CNB mirror
+#   - Cross-platform host support (macOS arm64/amd64 and Linux arm64/amd64)
 #   - Auto-detection of available targets in local mode
 #   - Interactive shell with pre-configured build environment
+#   - Built-in doctor check and image cache management
 #   - Self-updating capability
 #
 # Configuration:
 #   .dddk-config  - Project-local version, mode and image source
 #   ~/.cache/droid-ddk/mapping.json - Cached target mapping
+#   ~/.cache/droid-ddk/golinux-oci  - Cached go-linux OCI images
 #
 # Environment Variables:
-#   DDK_ROOT   - Local DDK installation path (default: /opt/droid-ddk)
+#   DDK_ROOT         - Local DDK installation path (default: /opt/droid-ddk)
+#   DDDK_GOLINUX_BIN - Explicit path to dddk-golinux binary
+#   DDDK_GOLINUX_MEM - Guest RAM in MiB for golinux mode (default: 3072)
 #
 # Target Resolution Priority:
 #   1. Command line argument (--target or positional)
@@ -29,6 +34,28 @@ set -euo pipefail
 # ============================================================================
 # Platform Functions
 # ============================================================================
+
+ddk_host_os() {
+  case "$(uname -s)" in
+    Darwin) printf '%s\n' darwin ;;
+    Linux)  printf '%s\n' linux ;;
+    *)
+      printf '不支持的宿主系统：%s\n' "$(uname -s)" >&2
+      return 2
+      ;;
+  esac
+}
+
+ddk_host_cpu() {
+  case "$(uname -m)" in
+    x86_64|amd64)  printf '%s\n' amd64 ;;
+    aarch64|arm64) printf '%s\n' arm64 ;;
+    *)
+      printf '不支持的宿主架构：%s\n' "$(uname -m)" >&2
+      return 2
+      ;;
+  esac
+}
 
 ddk_norm_arch() {
   case "$1" in
@@ -97,11 +124,19 @@ ddk_art_plat() {
 
 prog=$(basename "$0")
 DDK_PROJ_CFG="$(pwd -P)/.dddk-config"
-DDK_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/droid-ddk"
+DDK_CACHE_DIR="${DDDK_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/droid-ddk}"
+DDK_OCI_DIR="${DDDK_OCI_DIR:-$DDK_CACHE_DIR/golinux-oci}"
+DDK_TMP_DIR="${DDDK_TMP_DIR:-${DROID_DDK_TMP_DIR:-$DDK_CACHE_DIR/tmp}}"
 DDK_MAP_JSON="$DDK_CACHE_DIR/mapping.json"
 DDK_ROOT="${DDK_ROOT:-/opt/droid-ddk}"
+DDK_GL_BIN=""
+DDK_GL_MEM="${DDDK_GOLINUX_MEM:-3072}"
 DDK_VER=""
 DROID_DDK_MODE=""
+DDK_MODE_ARG=""
+DDK_SRC_ARG=""
+DDK_SLIM_ARG=""
+DDK_NO_PULL=false
 DDK_PLAT="${DROID_DDK_PLATFORM:-}"
 DROID_DDK_SLIM=false
 DOCKER_PLATFORM=""
@@ -132,6 +167,19 @@ need_cmd() {
 }
 
 set_docker_plat() {
+  if [[ "$DROID_DDK_MODE" == "golinux" ]]; then
+    if [[ -z "$DDK_PLAT" ]]; then
+      DDK_PLAT="linux-arm64"
+    else
+      DDK_PLAT=$(ddk_norm_plat "$DDK_PLAT")
+      if [[ "$DDK_PLAT" != "linux-arm64" ]]; then
+        echo "Error: golinux mode runs linux/arm64 OCI images on all hosts (got $DDK_PLAT)" >&2
+        exit 2
+      fi
+    fi
+    DOCKER_PLATFORM=$(ddk_docker_plat "$DDK_PLAT")
+    return
+  fi
   if [[ -z "$DDK_PLAT" ]]; then
     DDK_PLAT=$(ddk_host_plat)
   else
@@ -146,27 +194,34 @@ usage() {
 Usage: $prog <command> [options] [-- <make-args>]
 
 Commands:
-  list                                        List all pulled Droid DDK images
+  doctor [<target>] [--target <target>]       Verify zero-Docker golinux runtime (and optional target image)
+  list                                        List all pulled/cached Droid DDK images
   list-all                                    List all available Droid DDK targets from repository
   pull <target>|--target <target>             Pull the configured droid-ddk:<target> image
+  rmi <target>|--target <target>              Remove a cached/pulled Droid DDK image
   build [<target>] [--target <target>] [--module <dir>] [-- <make-args>]
-                                              Run 'make' inside container (for building)
+                                              Run 'make' inside isolated Linux environment
   clean [<target>] [--target <target>] [--module <dir>] [-- <make-args>]
-                                              Run 'make clean' inside container
+                                              Run 'make clean' inside isolated Linux environment
   compdb [<target>] [--target <target>] [-- <make-args>]
                                               Run 'make compdb' and update VSCode clangd settings
   shell [<target>] [--target <target>] [--module <dir>]
-                                              Start an interactive shell in the container
+                                              Start an interactive shell in the isolated Linux environment
   update                                      Update the standalone dddk command
 
 Options:
   --target, -t   image tag like 'android18-7.3'
                  (Priority: command arg > version in .dddk-config)
+  --mode         runtime mode: golinux (zero-Docker default), docker, or local
+  --source       image registry source: github, docker, or cnb
+  --slim         use reduced droid-ddk-min image
+  --mem-mb       guest RAM in MiB for golinux mode (default: 3072)
+  --no-pull      fail if image is not cached in golinux mode
   --env, -e      pass environment variable (can be used multiple times)
                  Example: --env CONFIG_FOO=y -e CONFIG_BAR=n
   --module, -m   external kernel module directory; build, clean and shell
                  use the standard Kbuild command with this directory
-  --platform     linux/amd64 or linux/arm64; defaults to the host architecture
+  --platform     linux/amd64 or linux/arm64; golinux always uses linux/arm64
   -h, --help     show this help
 
 Target Resolution:
@@ -174,26 +229,16 @@ Target Resolution:
   2. version in .dddk-config
 
 Examples:
+  $prog doctor
+  $prog doctor --target android15-6.6
   $prog list
   $prog list-all
-  $prog pull android18-7.3
-  $prog pull --target android18-7.3
-  $prog build android18-7.3 -- CFLAGS=-O2
-  $prog build --target android18-7.3 -- CFLAGS=-O2
-  $prog clean -t android18-7.3
-  $prog compdb android18-7.3
-  $prog build -t android18-7.3 -m ./my-driver -- -j8
-  $prog clean -t android18-7.3 -m ./my-driver
-  $prog shell android18-7.3
+  $prog pull --target android15-6.6
+  $prog build -t android15-6.6 -m ./my-driver -- -j4
+  $prog clean -t android15-6.6 -m ./my-driver
+  $prog shell -t android15-6.6 -m ./my-driver
+  $prog rmi -t android15-6.6
   $prog update
-
-  # Using environment variables:
-  $prog build android18-7.3 --env CONFIG_FOO=y -e CONFIG_BAR=n
-  $prog shell -t android18-7.3 --env DEBUG=1
-
-  # Using the version in .dddk-config:
-  $prog build    # Uses the configured version
-  $prog clean    # Uses the configured version
 EOF
 }
 
@@ -254,8 +299,8 @@ load_proj_cfg() {
     echo "Error: version must use android<major>-<kernel> in $DDK_PROJ_CFG" >&2
     return 2
   fi
-  if [[ ! "$mode" =~ ^(local|docker)$ ]]; then
-    echo "Error: mode must be local or docker in $DDK_PROJ_CFG" >&2
+  if [[ ! "$mode" =~ ^(golinux|local|docker)$ ]]; then
+    echo "Error: mode must be golinux, local or docker in $DDK_PROJ_CFG" >&2
     return 2
   fi
   if [[ ! "$source" =~ ^(cnb|github|docker)$ ]]; then
@@ -313,76 +358,108 @@ ensure_cache_dir() {
 }
 
 configure_mode() {
+  if [[ -n "$DDK_MODE_ARG" ]]; then
+    DROID_DDK_MODE="$DDK_MODE_ARG"
+    return
+  fi
+  if [[ ! -t 0 ]]; then
+    DROID_DDK_MODE="golinux"
+    return
+  fi
   if [[ -d "$DDK_ROOT" ]]; then
     echo "DDK_ROOT ($DDK_ROOT) detected. Please select running mode:"
-    echo "1. local  (use local DDK installation)"
-    echo "2. docker (use Docker containers)"
+    echo "1. golinux (zero-Docker isolated Linux, default)"
+    echo "2. local   (use local DDK installation)"
+    echo "3. docker  (use Docker containers)"
     echo ""
-    echo "Waiting 30 seconds (default: docker)..."
+    echo "Waiting 30 seconds (default: golinux)..."
 
     local mode_choice=""
-    if read -t 30 -p "Enter your choice (1/2): " mode_choice; then
+    if read -t 30 -p "Enter your choice (1/2/3): " mode_choice; then
       echo ""
     else
       echo ""
-      echo "Timeout: defaulting to docker mode"
-      mode_choice="2"
+      echo "Timeout: defaulting to golinux mode"
+      mode_choice="1"
     fi
 
     case "$mode_choice" in
-      1)
+      1|"")
+        DROID_DDK_MODE="golinux"
+        echo "Selected: golinux mode"
+        ;;
+      2)
         DROID_DDK_MODE="local"
         echo "Selected: local mode"
         ;;
-      2)
+      3)
         DROID_DDK_MODE="docker"
         echo "Selected: docker mode"
         ;;
       *)
-        echo "Invalid option, defaulting to docker mode" >&2
-        DROID_DDK_MODE="docker"
+        echo "Invalid option, defaulting to golinux mode" >&2
+        DROID_DDK_MODE="golinux"
         ;;
     esac
   else
-    DROID_DDK_MODE="docker"
+    DROID_DDK_MODE="golinux"
   fi
 }
 
 configure_source() {
+  if [[ -n "$DDK_SRC_ARG" ]]; then
+    SOURCE="$DDK_SRC_ARG"
+    return
+  fi
+  if [[ ! -t 0 ]]; then
+    SOURCE="${DROID_DDK_SOURCE:-github}"
+    return
+  fi
   echo "First run detected. Please select an image source:"
-  echo "1. docker (docker.io/fsx199/droid-ddk)"
-  echo "2. github (ghcr.io/feicong/droid-ddk)"
+  echo "1. github (ghcr.io/feicong/droid-ddk, default)"
+  echo "2. docker (docker.io/fsx199/droid-ddk)"
   echo "3. cnb (docker.cnb.cool/feicong/droid-ddk/droid-ddk)"
   echo ""
-  echo "Waiting 30 seconds (default: docker)..."
+  echo "Waiting 30 seconds (default: github)..."
 
   local choice=""
   if read -t 30 -p "Enter your choice (1/2/3): " choice; then
     echo ""
   else
     echo ""
-    echo "Timeout: defaulting to docker source"
+    echo "Timeout: defaulting to github source"
     choice="1"
   fi
 
   case "$choice" in
-    1)
-      SOURCE="docker"
-      echo "Selected: docker source"
-      ;;
-    2)
+    1|"")
       SOURCE="github"
       echo "Selected: github source"
+      ;;
+    2)
+      SOURCE="docker"
+      echo "Selected: docker source"
       ;;
     3)
       SOURCE="cnb"
       echo "Selected: cnb source"
       ;;
     *)
-      echo "Invalid option, defaulting to docker source" >&2
-      SOURCE="docker"
+      echo "Invalid option, defaulting to github source" >&2
+      SOURCE="github"
       ;;
   esac
+}
+
+parse_json_img() {
+  local img="$1"
+  local src="$2"
+  if command -v jq &> /dev/null; then
+    jq -r --arg image "$img" --arg source "$src" '.registry[$image][$source] // empty' "$DDK_MAP_JSON"
+  elif command -v python3 &> /dev/null; then
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d.get("registry",{}).get(sys.argv[2],{}).get(sys.argv[3],""))' \
+      "$DDK_MAP_JSON" "$img" "$src" 2>/dev/null || true
+  fi
 }
 
 set_image_base() {
@@ -391,9 +468,9 @@ set_image_base() {
     image_name="droid-ddk-min"
   fi
 
-  if [[ -f "$DDK_MAP_JSON" ]] && command -v jq &> /dev/null; then
+  if [[ -f "$DDK_MAP_JSON" ]]; then
     local mapped_image
-    mapped_image=$(jq -r --arg image "$image_name" --arg source "$SOURCE" '.registry[$image][$source] // empty' "$DDK_MAP_JSON")
+    mapped_image=$(parse_json_img "$image_name" "$SOURCE")
     if [[ -n "$mapped_image" ]]; then
       IMAGE_BASE="$mapped_image"
       return
@@ -411,8 +488,8 @@ set_image_base() {
       IMAGE_BASE="docker.io/fsx199/${image_name}"
       ;;
     *)
-      echo "Warning: unknown source configuration '$SOURCE', using default docker source" >&2
-      IMAGE_BASE="docker.io/fsx199/${image_name}"
+      echo "Warning: unknown source configuration '$SOURCE', using default github source" >&2
+      IMAGE_BASE="ghcr.io/feicong/${image_name}"
       ;;
   esac
 }
@@ -449,11 +526,28 @@ need_map_json() {
 init_config() {
   if [[ -e "$DDK_PROJ_CFG" || -L "$DDK_PROJ_CFG" ]]; then
     load_proj_cfg
+  elif [[ "$CMD" == "doctor" || "$CMD" == "list" || "$CMD" == "list-all" || "$CMD" == "rmi" ]]; then
+    cfg_version
+    DROID_DDK_MODE="${DDK_MODE_ARG:-golinux}"
+    SOURCE="${DDK_SRC_ARG:-${DROID_DDK_SOURCE:-github}}"
+    DROID_DDK_SLIM="${DDK_SLIM_ARG:-false}"
   else
     cfg_version
     configure_mode
     configure_source
+    if [[ -n "$DDK_SLIM_ARG" ]]; then
+      DROID_DDK_SLIM="$DDK_SLIM_ARG"
+    fi
     write_proj_cfg
+  fi
+  if [[ -n "$DDK_MODE_ARG" ]]; then
+    DROID_DDK_MODE="$DDK_MODE_ARG"
+  fi
+  if [[ -n "$DDK_SRC_ARG" ]]; then
+    SOURCE="$DDK_SRC_ARG"
+  fi
+  if [[ -n "$DDK_SLIM_ARG" ]]; then
+    DROID_DDK_SLIM="$DDK_SLIM_ARG"
   fi
   if [[ "$DROID_DDK_MODE" == "local" ]]; then
     need_cmd jq
@@ -505,6 +599,24 @@ parse_args() {
     case "$1" in
       --target|-t)
         TARGET="$2"; shift 2;;
+      --mode)
+        case "$2" in
+          golinux|docker|local) DDK_MODE_ARG="$2" ;;
+          *) echo "Error: invalid --mode '$2' (expected golinux, docker or local)" >&2; exit 2 ;;
+        esac
+        shift 2;;
+      --source)
+        case "$2" in
+          github|docker|cnb) DDK_SRC_ARG="$2" ;;
+          *) echo "Error: invalid --source '$2' (expected github, docker or cnb)" >&2; exit 2 ;;
+        esac
+        shift 2;;
+      --slim)
+        DDK_SLIM_ARG="true"; shift;;
+      --mem-mb)
+        DDK_GL_MEM="$2"; shift 2;;
+      --no-pull)
+        DDK_NO_PULL=true; shift;;
       --env|-e)
         ENV_VARS+=("$2"); shift 2;;
       --module|-m)
@@ -974,6 +1086,114 @@ local_shell() {
 }
 
 # ============================================================================
+# Go-Linux Zero-Docker Mode Functions
+# ============================================================================
+
+ensure_gl_bin() {
+  if [[ -n "$DDK_GL_BIN" && -x "$DDK_GL_BIN" ]]; then
+    return 0
+  fi
+  if [[ -n "${DDDK_GOLINUX_BIN:-}" ]]; then
+    if [[ ! -x "$DDDK_GOLINUX_BIN" ]]; then
+      echo "Error: DDDK_GOLINUX_BIN is not executable: $DDDK_GOLINUX_BIN" >&2
+      exit 1
+    fi
+    DDK_GL_BIN="$DDDK_GOLINUX_BIN"
+    return 0
+  fi
+
+  local spath sdir repo_dir gl_src
+  spath="${BASH_SOURCE[0]}"
+  spath=$(readlink -f "$spath" 2>/dev/null || realpath "$spath" 2>/dev/null || echo "$spath")
+  sdir="$(cd "$(dirname "$spath")" && pwd -P)"
+  if [[ -x "$sdir/dddk-golinux" ]]; then
+    DDK_GL_BIN="$sdir/dddk-golinux"
+    return 0
+  fi
+  if command -v dddk-golinux &> /dev/null; then
+    DDK_GL_BIN="$(command -v dddk-golinux)"
+    return 0
+  fi
+
+  repo_dir="$(cd "$sdir/.." && pwd -P)"
+  gl_src="$repo_dir/golinux"
+  if [[ -f "$gl_src/go.mod" ]]; then
+    local os_id cpu_id bin_dir cbin need_bld
+    os_id="$(ddk_host_os)"
+    cpu_id="$(ddk_host_cpu)"
+    bin_dir="$DDK_CACHE_DIR/bin"
+    cbin="$bin_dir/dddk-golinux-${os_id}-${cpu_id}"
+    need_bld=false
+    if [[ ! -x "$cbin" ]]; then
+      need_bld=true
+    elif [[ -n "$(find "$gl_src" -maxdepth 1 \( -name '*.go' -o -name 'go.mod' \) -newer "$cbin" -print -quit)" ]]; then
+      need_bld=true
+    fi
+    if [[ "$need_bld" == "true" ]]; then
+      need_cmd go
+      mkdir -p "$bin_dir" "$DDK_TMP_DIR"
+      local tbin="$bin_dir/dddk-golinux-tmp.$$"
+      echo "Building dddk-golinux (${os_id}/${cpu_id}) from $gl_src..." >&2
+      if ! (cd "$gl_src" && GOWORK=off CGO_ENABLED=0 TMPDIR="$DDK_TMP_DIR" go build -o "$tbin" .); then
+        rm -f "$tbin"
+        echo "Error: failed to build dddk-golinux from $gl_src" >&2
+        exit 1
+      fi
+      chmod 0755 "$tbin"
+      mv -f "$tbin" "$cbin"
+    fi
+    DDK_GL_BIN="$cbin"
+    return 0
+  fi
+
+  echo "Error: dddk-golinux binary not found." >&2
+  echo "Build it from the golinux/ module (GOWORK=off CGO_ENABLED=0 go build -o /usr/local/bin/dddk-golinux .) or set DDDK_GOLINUX_BIN." >&2
+  exit 1
+}
+
+gl_exec() {
+  local img="$1"
+  local use_tty="$2"
+  shift 2
+  ensure_gl_bin
+  mkdir -p "$DDK_OCI_DIR" "$DDK_TMP_DIR"
+
+  local args=(
+    exec
+    --image "$img"
+    --cache-dir "$DDK_OCI_DIR"
+    --tmp-dir "$DDK_TMP_DIR"
+    --mem-mb "$DDK_GL_MEM"
+    --mount "$BUILD_DIR:/build:rw"
+    --workdir /build
+  )
+  if [[ "$use_tty" == "true" ]]; then
+    args+=(--tty)
+  fi
+  if [[ "$DDK_NO_PULL" == "true" ]]; then
+    args+=(--no-pull)
+  fi
+  if [[ ${#ENV_VARS[@]} -gt 0 ]]; then
+    local kv
+    for kv in "${ENV_VARS[@]}"; do
+      args+=(--env "$kv")
+    done
+  fi
+  args+=(--)
+  "$DDK_GL_BIN" "${args[@]}" "$@"
+}
+
+gl_make() {
+  local img="$1"
+  shift
+  if [[ ${#MAKE_ARGS[@]} -eq 0 ]]; then
+    gl_exec "$img" false make "$@"
+  else
+    gl_exec "$img" false make "$@" "${MAKE_ARGS[@]}"
+  fi
+}
+
+# ============================================================================
 # Docker Mode Functions
 # ============================================================================
 
@@ -1015,9 +1235,45 @@ run_docker_make() {
 # Command Handlers
 # ============================================================================
 
+cmd_doctor() {
+  if [[ "$DROID_DDK_MODE" == "local" ]]; then
+    [[ -d "$DDK_ROOT" ]] || { echo "Error: DDK_ROOT not found: $DDK_ROOT" >&2; exit 1; }
+    local_list
+    return
+  fi
+  if [[ "$DROID_DDK_MODE" == "docker" ]]; then
+    need_cmd docker
+    docker info >/dev/null
+    echo "mode=docker"
+    echo "platform=$DOCKER_PLATFORM"
+    return
+  fi
+
+  ensure_gl_bin
+  mkdir -p "$DDK_OCI_DIR" "$DDK_TMP_DIR"
+  local args=(
+    doctor
+    --cache-dir "$DDK_OCI_DIR"
+    --tmp-dir "$DDK_TMP_DIR"
+    --mem-mb "$DDK_GL_MEM"
+  )
+  if [[ -n "$TARGET" ]]; then
+    args+=(--image "$IMAGE_BASE:${TARGET}")
+  fi
+  if [[ "$DDK_NO_PULL" == "true" ]]; then
+    args+=(--no-pull)
+  fi
+  "$DDK_GL_BIN" "${args[@]}"
+}
+
 cmd_list() {
   if [[ "$DROID_DDK_MODE" == "local" ]]; then
     local_list
+  elif [[ "$DROID_DDK_MODE" == "golinux" ]]; then
+    ensure_gl_bin
+    mkdir -p "$DDK_OCI_DIR" "$DDK_TMP_DIR"
+    echo "Cached Droid DDK images (golinux):"
+    "$DDK_GL_BIN" list --cache-dir "$DDK_OCI_DIR" --tmp-dir "$DDK_TMP_DIR" --filter "$IMAGE_BASE"
   else
     echo "Pulled DDK images:"
     docker images --filter "reference=$IMAGE_BASE" --format "table {{.Repository}}\t{{.Tag}}\t{{.Size}}\t{{.CreatedAt}}"
@@ -1036,9 +1292,15 @@ cmd_list_all() {
   echo "Available Targets (from local mapping.json):"
   echo "---------------------------------------------"
 
-  need_cmd jq
-  jq -r '[.matrix[] | select((.platforms // []) | length > 0) | .android] | unique[]' \
-    "$DDK_MAP_JSON" | sed 's/^/  /'
+  if command -v jq &> /dev/null; then
+    jq -r '[.matrix[] | select((.platforms // []) | length > 0) | .android] | unique[]' \
+      "$DDK_MAP_JSON" | sed 's/^/  /'
+  elif command -v python3 &> /dev/null; then
+    python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); ts=sorted({m["android"] for m in d.get("matrix",[]) if m.get("platforms")}); print("\n".join("  "+t for t in ts))' \
+      "$DDK_MAP_JSON"
+  else
+    need_cmd jq
+  fi
 }
 
 install_upd() {
@@ -1127,7 +1389,29 @@ cmd_pull() {
 
   local image="$IMAGE_BASE:${TARGET}"
   echo "Pulling image: $image"
+  if [[ "$DROID_DDK_MODE" == "golinux" ]]; then
+    ensure_gl_bin
+    mkdir -p "$DDK_OCI_DIR" "$DDK_TMP_DIR"
+    "$DDK_GL_BIN" pull --cache-dir "$DDK_OCI_DIR" --tmp-dir "$DDK_TMP_DIR" "$image"
+    return
+  fi
   docker pull --platform "$DOCKER_PLATFORM" "$image"
+}
+
+cmd_rmi() {
+  if [[ "$DROID_DDK_MODE" == "local" ]]; then
+    echo "Error: 'rmi' command is not supported in local mode" >&2
+    exit 1
+  fi
+
+  local image="$IMAGE_BASE:${TARGET}"
+  if [[ "$DROID_DDK_MODE" == "golinux" ]]; then
+    ensure_gl_bin
+    mkdir -p "$DDK_OCI_DIR" "$DDK_TMP_DIR"
+    "$DDK_GL_BIN" rmi --cache-dir "$DDK_OCI_DIR" --tmp-dir "$DDK_TMP_DIR" "$image"
+    return
+  fi
+  docker rmi "$image"
 }
 
 cmd_build() {
@@ -1137,8 +1421,17 @@ cmd_build() {
   fi
 
   local image="$IMAGE_BASE:${TARGET}"
-  echo "Building in container: $image"
+  if [[ "$DROID_DDK_MODE" == "golinux" ]]; then
+    echo "Building in golinux (zero-Docker): $image"
+    if [[ "$MODULE_MODE" == "true" ]]; then
+      gl_make "$image" -C /kernel/src O=/kernel/out M=/build modules
+    else
+      gl_make "$image"
+    fi
+    return
+  fi
 
+  echo "Building in container: $image"
   if [[ "$MODULE_MODE" == "true" ]]; then
     run_docker_make "$image" -C /kernel/src O=/kernel/out M=/build modules
   else
@@ -1153,6 +1446,16 @@ cmd_clean() {
   fi
 
   local image="$IMAGE_BASE:${TARGET}"
+  if [[ "$DROID_DDK_MODE" == "golinux" ]]; then
+    echo "Cleaning in golinux (zero-Docker): $image"
+    if [[ "$MODULE_MODE" == "true" ]]; then
+      gl_make "$image" -C /kernel/src O=/kernel/out M=/build clean
+    else
+      gl_make "$image" clean
+    fi
+    return
+  fi
+
   echo "Cleaning in container: $image"
   if [[ "$MODULE_MODE" == "true" ]]; then
     run_docker_make "$image" -C /kernel/src O=/kernel/out M=/build clean
@@ -1168,6 +1471,12 @@ cmd_compdb() {
   fi
 
   local image="$IMAGE_BASE:${TARGET}"
+  if [[ "$DROID_DDK_MODE" == "golinux" ]]; then
+    echo "Generating compilation database in golinux (zero-Docker): $image"
+    gl_make "$image" compdb
+    return
+  fi
+
   echo "Generating compilation database in container: $image"
   run_docker_make "$image" compdb
 }
@@ -1179,6 +1488,12 @@ cmd_shell() {
   fi
 
   local image="$IMAGE_BASE:${TARGET}"
+  if [[ "$DROID_DDK_MODE" == "golinux" ]]; then
+    echo "Starting interactive shell in golinux (zero-Docker): $image"
+    gl_exec "$image" true sh -c 'if [ -x /bin/bash ]; then exec /bin/bash; else exec /bin/sh; fi'
+    return
+  fi
+
   echo "Starting interactive shell in: $image"
   # Prefer bash if available inside image, fall back to sh
   IMAGE="$image" run_docker -it -- sh -c 'if [ -x /bin/bash ]; then exec /bin/bash; else exec /bin/sh; fi'
@@ -1233,6 +1548,10 @@ main() {
 
   # Handle commands that don't need TARGET
   case "$CMD" in
+    doctor)
+      cmd_doctor
+      exit 0
+      ;;
     list)
       cmd_list
       exit 0
@@ -1257,6 +1576,9 @@ main() {
   case "$CMD" in
     pull)
       cmd_pull
+      ;;
+    rmi)
+      cmd_rmi
       ;;
     build)
       cmd_build

@@ -105,3 +105,44 @@ grep -Fq 'Using target from .dddk-config: android18-7.3' "$TEST_DIR/build-a18.st
 	fail 'android18-7.3 project config version was not selected'
 grep -Fq 'ghcr.io/feicong/droid-ddk-min:android18-7.3' "$TEST_DIR/docker.log" || \
 	fail 'android18-7.3 slim image was not selected'
+
+printf 'version=android15-6.6\nmode=golinux\nsource=github\nslim=true\n' > "$DDK_PROJ_CFG"
+load_proj_cfg
+assert_eq "$DDK_VER" android15-6.6
+assert_eq "$DROID_DDK_MODE" golinux
+assert_eq "$SOURCE" github
+assert_eq "$DROID_DDK_SLIM" true
+
+cat > "$TEST_DIR/bin/dddk-golinux" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$DDDK_GL_LOG"
+EOF
+chmod 0755 "$TEST_DIR/bin/dddk-golinux"
+mkdir -p "$TEST_DIR/mod"
+(
+	cd "$TEST_DIR/project"
+	DDDK_GL_LOG="$TEST_DIR/gl.log" \
+		DDDK_GOLINUX_BIN="$TEST_DIR/bin/dddk-golinux" \
+		DDDK_CACHE_DIR="$TEST_DIR/cache" \
+		HOME="$HOME" \
+		"$ROOT/scripts/dddk" build --module "$TEST_DIR/mod" -- -j2 > "$TEST_DIR/gl-build.stdout"
+)
+grep -Fq 'Building in golinux (zero-Docker): ghcr.io/feicong/droid-ddk-min:android15-6.6' "$TEST_DIR/gl-build.stdout" || \
+	fail 'golinux build banner missing'
+grep -Fq -- '--image ghcr.io/feicong/droid-ddk-min:android15-6.6' "$TEST_DIR/gl.log" || \
+	fail 'golinux exec did not receive slim image'
+grep -Fq -- 'make -C /kernel/src O=/kernel/out M=/build modules -j2' "$TEST_DIR/gl.log" || \
+	fail 'golinux exec did not pass kbuild command'
+
+mkdir -p "$TEST_DIR/fresh"
+(
+	cd "$TEST_DIR/fresh"
+	DDDK_GL_LOG="$TEST_DIR/gl-doc.log" \
+		DDDK_GOLINUX_BIN="$TEST_DIR/bin/dddk-golinux" \
+		DDDK_CACHE_DIR="$TEST_DIR/cache" \
+		HOME="$HOME" \
+		"$ROOT/scripts/dddk" doctor < /dev/null > "$TEST_DIR/gl-doc.stdout"
+)
+[[ ! -e "$TEST_DIR/fresh/.dddk-config" ]] || fail 'doctor created unexpected .dddk-config'
+grep -Fq -- 'doctor --cache-dir' "$TEST_DIR/gl-doc.log" || \
+	fail 'golinux doctor was not invoked'
