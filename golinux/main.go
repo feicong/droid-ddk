@@ -157,6 +157,11 @@ func resolvePaths(cacheArg, tmpArg string) (pathSet, error) {
 	return ps, nil
 }
 
+func isSysTmp(p string) bool {
+	return p == "/tmp" || strings.HasPrefix(p, "/tmp/") ||
+		p == "/private/tmp" || strings.HasPrefix(p, "/private/tmp/")
+}
+
 // pinTmpDir pins TMPDIR/TMP/TEMP to a scoped directory outside /tmp before
 // any oci/erofs call so internal builders never touch host /tmp.
 func pinTmpDir(tmpDir string) error {
@@ -164,12 +169,14 @@ func pinTmpDir(tmpDir string) error {
 		return errors.New("tmp-dir must not be empty")
 	}
 	clean := filepath.Clean(tmpDir)
-	if clean == "/tmp" || strings.HasPrefix(clean, "/tmp/") ||
-		clean == "/private/tmp" || strings.HasPrefix(clean, "/private/tmp/") {
+	if isSysTmp(clean) {
 		return fmt.Errorf("tmp-dir must not be under /tmp: %s", clean)
 	}
 	if err := os.MkdirAll(clean, 0o755); err != nil {
 		return fmt.Errorf("create tmp-dir %s: %w", clean, err)
+	}
+	if real, err := filepath.EvalSymlinks(clean); err == nil && isSysTmp(filepath.Clean(real)) {
+		return fmt.Errorf("tmp-dir resolves under /tmp: %s -> %s", clean, real)
 	}
 	for _, key := range []string{"TMPDIR", "TMP", "TEMP"} {
 		if err := os.Setenv(key, clean); err != nil {
@@ -188,10 +195,10 @@ func randHex(n int) (string, error) {
 }
 
 func publishFile(src, dst string, perm os.FileMode) error {
-	if err := os.Chmod(src, perm); err != nil {
+	if err := checkLink1(src); err != nil {
 		return err
 	}
-	if err := checkLink1(src); err != nil {
+	if err := os.Chmod(src, perm); err != nil {
 		return err
 	}
 	if err := os.Rename(src, dst); err != nil {

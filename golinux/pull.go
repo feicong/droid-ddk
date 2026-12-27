@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/goccy/go-linux/oci"
@@ -186,6 +187,21 @@ func pullResumable(ctx context.Context, ref string, opts oci.Options) (*oci.Imag
 	}
 
 	// Fast path: already converted in go-linux EROFS cache.
+	if img, oErr := oci.Open(manHex, opts); oErr == nil {
+		if rErr := writeRefRec(opts.CacheDir, parsed, ref, manHex); rErr != nil {
+			_ = img.Close()
+			return nil, rErr
+		}
+		return img, nil
+	}
+
+	unlock, err := lockStage(opts.CacheDir, manHex)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+
+	// Re-check after acquiring the per-manifest lock in case another process finished first.
 	if img, oErr := oci.Open(manHex, opts); oErr == nil {
 		if rErr := writeRefRec(opts.CacheDir, parsed, ref, manHex); rErr != nil {
 			_ = img.Close()
@@ -376,7 +392,8 @@ func (c *regCli) dlBlobOnce(part, dig string, wantSz int64) error {
 	defer resp.Body.Close()
 
 	flags := os.O_WRONLY | os.O_CREATE
-	if offset > 0 && resp.StatusCode == http.StatusPartialContent {
+	resumed := offset > 0 && resp.StatusCode == http.StatusPartialContent
+	if resumed {
 		flags |= os.O_APPEND
 	} else {
 		flags |= os.O_TRUNC
@@ -385,13 +402,49 @@ func (c *regCli) dlBlobOnce(part, dig string, wantSz int64) error {
 	if err != nil {
 		return err
 	}
+	var src io.Reader = resp.Body
+	var maxCopy int64
+	if wantSz > 0 {
+		maxCopy = wantSz
+		if resumed {
+			maxCopy = wantSz - offset
+		}
+		src = io.LimitReader(resp.Body, maxCopy+1)
+	}
 	buf := make([]byte, 1<<20)
-	_, cpErr := io.CopyBuffer(f, resp.Body, buf)
+	n, cpErr := io.CopyBuffer(f, src, buf)
 	clErr := f.Close()
 	if cpErr != nil {
 		return cpErr
 	}
-	return clErr
+	if clErr != nil {
+		return clErr
+	}
+	if wantSz > 0 && n > maxCopy {
+		_ = os.Remove(part)
+		return fmt.Errorf("blob %s exceeded expected size %d", dig, wantSz)
+	}
+	return nil
+}
+
+func lockStage(cacheDir, manHex string) (func(), error) {
+	dir := filepath.Join(cacheDir, "staging")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	lp := filepath.Join(dir, manHex+".lock")
+	f, err := os.OpenFile(lp, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
 }
 
 func verifyBlob(p, wantHex string, wantSz int64) bool {
@@ -408,7 +461,8 @@ func verifyBlob(p, wantHex string, wantSz int64) bool {
 
 func (c *regCli) getReq(what string, accept []string, offset int64) (*http.Response, error) {
 	addr := fmt.Sprintf("%s://%s/v2/%s/%s", c.scheme, c.ref.reg, c.ref.repo, what)
-	for try := 0; ; try++ {
+	authed := false
+	for try := 0; try < 4; try++ {
 		req, err := http.NewRequestWithContext(c.ctx, http.MethodGet, addr, nil)
 		if err != nil {
 			return nil, err
@@ -435,13 +489,15 @@ func (c *regCli) getReq(what string, accept []string, offset int64) (*http.Respo
 			offset = 0
 			continue
 		}
-		if resp.StatusCode != http.StatusUnauthorized || try > 0 {
+		if resp.StatusCode != http.StatusUnauthorized || authed {
 			return nil, fmt.Errorf("registry answered %s for %s", resp.Status, what)
 		}
 		if err := c.authBearer(chal); err != nil {
 			return nil, err
 		}
+		authed = true
 	}
+	return nil, fmt.Errorf("registry retry limit exceeded for %s", what)
 }
 
 func (c *regCli) authBearer(chal string) error {

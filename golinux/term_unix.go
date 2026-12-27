@@ -45,7 +45,9 @@ func onResize(changed func()) func() {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGWINCH)
 	done := make(chan struct{})
+	exited := make(chan struct{})
 	go func() {
+		defer close(exited)
 		for {
 			select {
 			case <-ch:
@@ -58,5 +60,6 @@ func onResize(changed func()) func() {
 	return func() {
 		signal.Stop(ch)
 		close(done)
+		<-exited
 	}
 }

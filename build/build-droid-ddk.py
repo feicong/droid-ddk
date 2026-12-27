@@ -217,6 +217,10 @@ def extract_archive(archive, destination, archive_type):
             candidate = (destination / member.name).resolve()
             if not candidate.is_relative_to(destination):
                 raise RuntimeError(f"归档包含越界路径：{member.name}")
+            if member.islnk():
+                target = (destination / member.linkname).resolve()
+                if not target.is_relative_to(destination):
+                    raise RuntimeError(f"归档硬链接越界：{member.name} -> {member.linkname}")
     run(f"tar -xzf {_quote(archive)} -C {_quote(destination)}")
 
 

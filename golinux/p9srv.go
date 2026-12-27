@@ -755,7 +755,11 @@ func (s *p9Sess) handle(typ uint8, r *p9Rd, w *p9Wr) error {
 	case p9Twrite:
 		return s.doWrite(r, w)
 	case p9Tfsync:
-		f, err := s.getFid(r.u32())
+		id := r.u32()
+		if r.err != nil {
+			return r.err
+		}
+		f, err := s.getFid(id)
 		if err != nil {
 			return err
 		}
@@ -764,20 +768,25 @@ func (s *p9Sess) handle(typ uint8, r *p9Rd, w *p9Wr) error {
 		}
 		return nil
 	case p9Tlock:
-		if _, err := s.getFid(r.u32()); err != nil {
+		id := r.u32()
+		if r.err != nil {
+			return r.err
+		}
+		if _, err := s.getFid(id); err != nil {
 			return err
 		}
 		w.u8(0)
 		return nil
 	case p9Tglock:
-		if _, err := s.getFid(r.u32()); err != nil {
-			return err
-		}
+		id := r.u32()
 		r.u8()
 		st, ln, pr := r.u64(), r.u64(), r.u32()
 		cl := r.str()
 		if r.err != nil {
 			return r.err
+		}
+		if _, err := s.getFid(id); err != nil {
+			return err
 		}
 		w.u8(p9LockUnl)
 		w.u64(st)
@@ -864,7 +873,11 @@ func (s *p9Sess) doClunk(typ uint8, r *p9Rd) error {
 }
 
 func (s *p9Sess) doStatFS(r *p9Rd, w *p9Wr) error {
-	if _, err := s.getFid(r.u32()); err != nil {
+	id := r.u32()
+	if r.err != nil {
+		return r.err
+	}
+	if _, err := s.getFid(id); err != nil {
 		return err
 	}
 	st, err := s.mnt.statFS()
@@ -996,8 +1009,12 @@ func (s *p9Sess) doLcreate(r *p9Rd, w *p9Wr) error {
 }
 
 func (s *p9Sess) doMkSym(typ uint8, r *p9Rd, w *p9Wr) error {
-	f, err := s.getDir(r.u32())
+	id := r.u32()
 	name := r.name()
+	if r.err != nil {
+		return r.err
+	}
+	f, err := s.getDir(id)
 	if err != nil {
 		return err
 	}
@@ -1131,7 +1148,11 @@ func (s *p9Sess) doRename(typ uint8, r *p9Rd) error {
 }
 
 func (s *p9Sess) doReadlink(r *p9Rd, w *p9Wr) error {
-	f, err := s.getFid(r.u32())
+	id := r.u32()
+	if r.err != nil {
+		return r.err
+	}
+	f, err := s.getFid(id)
 	if err != nil {
 		return err
 	}
@@ -1151,7 +1172,11 @@ func (s *p9Sess) doReadlink(r *p9Rd, w *p9Wr) error {
 }
 
 func (s *p9Sess) doGetattr(r *p9Rd, w *p9Wr) error {
-	f, err := s.getFid(r.u32())
+	id := r.u32()
+	if r.err != nil {
+		return r.err
+	}
+	f, err := s.getFid(id)
 	if err != nil {
 		return err
 	}
@@ -1224,9 +1249,21 @@ func (s *p9Sess) doSetattr(r *p9Rd) error {
 		if val&(p9SaSize|p9SaMode|p9SaATime|p9SaMTime) == 0 {
 			return nil
 		}
-		// Unlinked-while-open files cannot be Chtimes'd by path; succeed once
-		// size/mode updates on the open fd have completed.
-		if _, lerr := s.mnt.lstat(f.path); errors.Is(lerr, fs.ErrNotExist) {
+		// Unlinked-or-replaced open files cannot be Chtimes'd safely by path;
+		// skip path Chtimes unless the path still refers to the same inode/dev.
+		fi, serr := f.file.Stat()
+		if serr != nil {
+			return serr
+		}
+		opened := attrFromInfo(fi)
+		named, lerr := s.mnt.lstat(f.path)
+		if errors.Is(lerr, fs.ErrNotExist) {
+			return nil
+		}
+		if lerr != nil {
+			return lerr
+		}
+		if named.kind != kFile || named.ino != opened.ino || named.dev != opened.dev {
 			return nil
 		}
 	}

@@ -28,7 +28,7 @@ func testTmp(t *testing.T) string {
 		if _, err := os.Stat(filepath.Join(hub, "go.work")); err == nil {
 			base = filepath.Join(hub, "output", "target", "common", "tmp", "droid-ddk-golinux")
 		} else {
-			base = filepath.Join(wd, ".test-tmp")
+			base = filepath.Join(wd, "test-tmp")
 		}
 	}
 	if err := os.MkdirAll(base, 0o755); err != nil {
@@ -260,5 +260,61 @@ func TestP9Loop(t *testing.T) {
 	}
 	if string(got) != string(payload) {
 		t.Fatalf("host file=%q, want %q", got, payload)
+	}
+}
+
+func TestP9SetattrRep(t *testing.T) {
+	dir := testTmp(t)
+	pm, err := openP9Mount(mountSpec{host: dir, guest: "/build", readOnly: false})
+	if err != nil {
+		t.Fatalf("openP9Mount: %v", err)
+	}
+	defer pm.close()
+
+	oldPath := filepath.Join(dir, "swap.txt")
+	if err := os.WriteFile(oldPath, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &p9Sess{mnt: &pm, msize: p9MaxMsg, fids: make(map[uint32]*p9Fid)}
+	defer s.closeAll()
+	if err := s.bindFid(1, "/swap.txt", kFile); err != nil {
+		t.Fatal(err)
+	}
+	f, err := pm.openReg("/swap.txt", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.setFile(s.fids[1], f)
+
+	// Unlink and replace path with a brand new file carrying a fixed mtime.
+	if err := os.Remove(oldPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldPath, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fixedSec := int64(1700000000)
+	var w p9Wr
+	w.reset()
+	w.u32(1)
+	w.u32(p9SaMTime | p9SaMSet)
+	w.u32(0)
+	w.u32(0)
+	w.u32(0)
+	w.u64(0)
+	w.u64(0)
+	w.u64(0)
+	w.u64(uint64(fixedSec))
+	w.u64(0)
+	r := &p9Rd{buf: w.buf, at: p9HdrLen}
+	if err := s.doSetattr(r); err != nil {
+		t.Fatalf("doSetattr on replaced open file: %v", err)
+	}
+	info, err := os.Stat(oldPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.ModTime().Unix() == fixedSec {
+		t.Fatalf("doSetattr mutated mtime of replacement file instead of skipping")
 	}
 }

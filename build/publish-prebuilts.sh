@@ -209,7 +209,7 @@ if ! gh release view "$RELEASE_TAG" --repo "$REPOSITORY" >/dev/null 2>&1; then
         --notes "Droid DDK build input archives. Managed by build/publish-prebuilts.sh."
 fi
 
-UPLOAD_DIR="$(mktemp -d "$PREBUILTS_DIR/.release-upload.XXXXXX")"
+UPLOAD_DIR="$(mktemp -d "$PREBUILTS_DIR/release-upload.XXXXXX")"
 cleanup() {
     rm -rf "$UPLOAD_DIR"
 }

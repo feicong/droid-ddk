@@ -507,10 +507,16 @@ dl_map_json() {
 
   echo "Downloading mapping.json from: $mapping_url"
   ensure_cache_dir
-  if curl -fsSL "$mapping_url" -o "$DDK_MAP_JSON"; then
+  mkdir -p "$DDK_TMP_DIR"
+  local map_tmp
+  map_tmp=$(mktemp "$DDK_TMP_DIR/mapping.json.XXXXXX")
+  if curl -fsSL "$mapping_url" -o "$map_tmp"; then
+    chmod 0644 "$map_tmp"
+    mv -f "$map_tmp" "$DDK_MAP_JSON"
     echo "Successfully downloaded mapping.json"
     return 0
   else
+    rm -f "$map_tmp"
     echo "Error: failed to download mapping.json" >&2
     return 1
   fi
@@ -595,17 +601,26 @@ parse_args() {
   ENV_VARS=()
 
   # Simple flag/positional parser
+  req_opt_val() {
+    if [[ $2 -lt 2 ]]; then
+      echo "Error: option '$1' requires a value" >&2
+      exit 2
+    fi
+  }
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --target|-t)
+        req_opt_val "$1" $#
         TARGET="$2"; shift 2;;
       --mode)
+        req_opt_val "$1" $#
         case "$2" in
           golinux|docker|local) DDK_MODE_ARG="$2" ;;
           *) echo "Error: invalid --mode '$2' (expected golinux, docker or local)" >&2; exit 2 ;;
         esac
         shift 2;;
       --source)
+        req_opt_val "$1" $#
         case "$2" in
           github|docker|cnb) DDK_SRC_ARG="$2" ;;
           *) echo "Error: invalid --source '$2' (expected github, docker or cnb)" >&2; exit 2 ;;
@@ -614,14 +629,18 @@ parse_args() {
       --slim)
         DDK_SLIM_ARG="true"; shift;;
       --mem-mb)
+        req_opt_val "$1" $#
         DDK_GL_MEM="$2"; shift 2;;
       --no-pull)
         DDK_NO_PULL=true; shift;;
       --env|-e)
+        req_opt_val "$1" $#
         ENV_VARS+=("$2"); shift 2;;
       --module|-m)
+        req_opt_val "$1" $#
         MODULE_DIR="$2"; shift 2;;
       --platform)
+        req_opt_val "$1" $#
         DDK_PLAT=$(ddk_norm_plat "$2"); shift 2;;
       --help|-h)
         usage
@@ -756,7 +775,7 @@ target_clang() {
 
   # Find clang version for the target
   local clang
-  clang=$(jq -r ".matrix[] | select(.android == \"$target\") | .clang" "$DDK_MAP_JSON")
+  clang=$(jq -r --arg target "$target" '.matrix[] | select(.android == $target) | .clang' "$DDK_MAP_JSON")
 
   if [[ -z "$clang" || "$clang" == "null" ]]; then
     echo "Error: No clang version found for target '$target'" >&2
@@ -774,7 +793,7 @@ target_rust() {
   fi
 
   local rust
-  rust=$(jq -r ".matrix[] | select(.android == \"$target\") | .rust // empty" "$DDK_MAP_JSON")
+  rust=$(jq -r --arg target "$target" '.matrix[] | select(.android == $target) | .rust // empty' "$DDK_MAP_JSON")
 
   echo "$rust"
 }
@@ -1126,7 +1145,7 @@ ensure_gl_bin() {
     need_bld=false
     if [[ ! -x "$cbin" ]]; then
       need_bld=true
-    elif [[ -n "$(find "$gl_src" -maxdepth 1 \( -name '*.go' -o -name 'go.mod' \) -newer "$cbin" -print -quit)" ]]; then
+    elif [[ -n "$(find "$gl_src" -maxdepth 1 \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \) -newer "$cbin" -print -quit)" ]]; then
       need_bld=true
     fi
     if [[ "$need_bld" == "true" ]]; then
@@ -1331,7 +1350,7 @@ update_self() {
 
   echo "Updating dddk at: $script_path"
 
-  local tmp_base="${DROID_DDK_TMP_DIR:-$DDK_CACHE_DIR/tmp}"
+  local tmp_base="$DDK_TMP_DIR"
   mkdir -p "$tmp_base"
   local temp_dir
   temp_dir=$(mktemp -d "$tmp_base/update.XXXXXX")

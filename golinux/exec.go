@@ -447,6 +447,7 @@ libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes
 libc.mount.restype = ctypes.c_int
 srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+srv.settimeout(30)
 srv.bind(("127.0.0.1", 0))
 srv.listen(max(8, len(specs)))
 port = srv.getsockname()[1]
@@ -501,22 +502,26 @@ func mountP9Guest(ctx context.Context, vm *linux.Machine, plan *mountPlan) error
 	if err := cmd.Start(ctx); err != nil {
 		return err
 	}
+	killWait := func() error {
+		_ = cmd.Signal(linux.SIGKILL)
+		return cmd.Wait()
+	}
 	sc := bufio.NewScanner(outPipe)
 	if !sc.Scan() {
-		werr := cmd.Wait()
+		werr := killWait()
 		return fmt.Errorf("9p mount helper failed (%v): %s", werr, strings.TrimSpace(errBuf.String()))
 	}
 	line := strings.TrimSpace(sc.Text())
 	port, ok := strings.CutPrefix(line, "PORT=")
 	if !ok || port == "" {
-		_ = cmd.Wait()
+		_ = killWait()
 		return fmt.Errorf("9p mount helper unexpected output %q: %s", line, strings.TrimSpace(errBuf.String()))
 	}
 	addr := "127.0.0.1:" + port
 	for i := range plan.p9s {
 		conn, err := vm.Dial(ctx, "tcp", addr)
 		if err != nil {
-			_ = cmd.Wait()
+			_ = killWait()
 			return fmt.Errorf("dial 9p mount %s: %w (%s)", plan.p9s[i].guest, err, strings.TrimSpace(errBuf.String()))
 		}
 		plan.conns = append(plan.conns, conn)
@@ -526,12 +531,12 @@ func mountP9Guest(ctx context.Context, vm *linux.Machine, plan *mountPlan) error
 			serveP9(c, m)
 		}(conn, &plan.p9s[i])
 		if !sc.Scan() {
-			werr := cmd.Wait()
+			werr := killWait()
 			return fmt.Errorf("mount 9p %s failed (%v): %s", plan.p9s[i].guest, werr, strings.TrimSpace(errBuf.String()))
 		}
 		want := fmt.Sprintf("OK=%d", i)
 		if got := strings.TrimSpace(sc.Text()); got != want {
-			_ = cmd.Wait()
+			_ = killWait()
 			return fmt.Errorf("mount 9p %s got %q, want %q: %s", plan.p9s[i].guest, got, want, strings.TrimSpace(errBuf.String()))
 		}
 	}
@@ -603,10 +608,12 @@ func execCmd(ctx context.Context, vm *linux.Machine, cfg runCfg) int {
 	}
 
 	sigCh := make(chan os.Signal, 2)
-	if !followWin {
+	if followWin {
+		signal.Notify(sigCh, syscall.SIGTERM)
+	} else {
 		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-		defer signal.Stop(sigCh)
 	}
+	defer signal.Stop(sigCh)
 
 	if err := cmd.Start(ctx); err != nil {
 		fmt.Fprintf(os.Stderr, "%s: start %q: %v\n", appName, cfg.cmdArgs[0], err)
