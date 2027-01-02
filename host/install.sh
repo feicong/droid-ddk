@@ -54,7 +54,7 @@ install_dddk() {
 
     if [[ -n "$repo_dir" && -f "$repo_dir/golinux/go.mod" ]] && command -v go >/dev/null 2>&1; then
         printf '[+] 正在编译无 Docker 的 dddk-golinux...\n'
-        (cd "$repo_dir/golinux" && GOWORK=off CGO_ENABLED=0 TMPDIR="$temp_dir" go build -o "$temp_dir/dddk-golinux" .)
+        (cd "$repo_dir/golinux" && GOWORK=off CGO_ENABLED=0 TMPDIR="$temp_dir" go build -buildvcs=false -trimpath -ldflags='-s -w' -o "$temp_dir/dddk-golinux" .)
         install_bin "$temp_dir/dddk-golinux" "$bin_dir/dddk-golinux"
         printf '[+] 已安装命令：%s/dddk-golinux\n' "$bin_dir"
     elif [[ ! -x "$bin_dir/dddk-golinux" ]]; then

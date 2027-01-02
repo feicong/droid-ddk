@@ -43,6 +43,43 @@ RUN --mount=type=bind,source=prebuilts,target=/mnt/prebuilts,readonly \
     mkdir -p "/opt/droid-ddk/src" "/opt/droid-ddk/kdir/${artifact_platform}" /kernel; \
     tar -xf "/mnt/prebuilts/src/src.${ANDROID_VER}.tar.zst" -C /opt/droid-ddk/src; \
     tar -xf "/mnt/prebuilts/kdir-min/${artifact_platform}/kdir.${ANDROID_VER}.tar.zst" -C "/opt/droid-ddk/kdir/${artifact_platform}"; \
+    rm -rf "$kernel_src/Documentation" "$kernel_src/samples" "$kernel_src/arch/arm64/boot/dts"; \
+    if [ -d "$kernel_src/arch" ]; then \
+      find "$kernel_src/arch" -mindepth 1 -maxdepth 1 ! -name 'arm64' ! -name 'Kconfig' -exec rm -rf {} +; \
+    fi; \
+    find "$kernel_src" \
+      \( \
+        -path "$kernel_src/include" -o \
+        -path "$kernel_src/scripts" -o \
+        -path "$kernel_src/rust" -o \
+        -path "$kernel_src/certs" -o \
+        -path "$kernel_src/arch/arm64" \
+      \) -prune -o \
+      \( -type f -o -type l \) \
+      ! -name 'Makefile*' \
+      ! -name 'Kbuild*' \
+      ! -name 'Kconfig*' \
+      ! -name '*.lds*' \
+      ! -name '*.tbl' \
+      ! -name '*.mk' \
+      ! -name '*.h' \
+      ! -name '*.inc' \
+      -exec rm -f {} +; \
+    if [ -d "$kernel_src/arch/arm64" ]; then \
+      find "$kernel_src/arch/arm64" \( -type f -o -type l \) \
+        \( -name '*.dts' -o -name '*.dtsi' -o -name '*.dtso' \) -exec rm -f {} +; \
+    fi; \
+    find "$kernel_src" -depth -type d -empty -delete; \
+    if [ -f "$kernel_out/vmlinux" ]; then \
+      had_btf=0; \
+      if /opt/droid-ddk/toolchain/bin/llvm-readelf -S -W "$kernel_out/vmlinux" | grep -q '[[:space:]]\.BTF[[:space:]]'; then \
+        had_btf=1; \
+      fi; \
+      /opt/droid-ddk/toolchain/bin/llvm-objcopy --strip-debug "$kernel_out/vmlinux"; \
+      if [ "$had_btf" -eq 1 ]; then \
+        /opt/droid-ddk/toolchain/bin/llvm-readelf -S -W "$kernel_out/vmlinux" | grep -q '[[:space:]]\.BTF[[:space:]]'; \
+      fi; \
+    fi; \
     ln -s "$kernel_src" /kernel/src; \
     ln -s "$kernel_out" /kernel/out; \
     recorded_src="$(sed -n 's|^include \(.*\)/Makefile$|\1|p' "$kernel_out/Makefile")"; \

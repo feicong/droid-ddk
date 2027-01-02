@@ -151,7 +151,7 @@ def dl_clang(branch, version):
     url = f"https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/{branch}/{version}.tar.gz"
     print(f"[+] Download from {url}")
     tarball = f"{version}.tar.gz"
-    run(f"wget {url} -O {tarball}")
+    run(f"curl -fsSL --retry 3 --retry-all-errors {_quote(url)} -o {_quote(tarball)}")
     dest.mkdir(parents=True, exist_ok=True)
     run(f"tar xzf {tarball} -C {dest}")
     os.remove(tarball)
@@ -390,7 +390,7 @@ def dl_rust(
     url = f"https://android.googlesource.com/{repo}/+archive/refs/heads/{branch}/{archive_path}.tar.gz"
     print(f"[+] Download from {url}")
     tarball = f"{version}.tar.gz"
-    run(f"wget {url} -O {tarball}")
+    run(f"curl -fsSL --retry 3 --retry-all-errors {_quote(url)} -o {_quote(tarball)}")
     dest.mkdir(parents=True, exist_ok=True)
     run(f"tar xzf {tarball} -C {dest}")
     os.remove(tarball)
@@ -679,7 +679,77 @@ BUILD_FILES = [
 ]
 
 
-def fix_kdir_min(kdir_full: Path, kdir_min: Path):
+def find_objcopy(objcopy=None):
+    """查找 llvm-objcopy 或回退 objcopy。"""
+    if objcopy:
+        cand = Path(objcopy)
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    tool = shutil.which("llvm-objcopy")
+    if tool:
+        return tool
+    for cand in sorted(DDK_ROOT.glob("ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-objcopy")):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return shutil.which("aarch64-linux-gnu-objcopy") or shutil.which("objcopy")
+
+
+def find_readelf(readelf=None):
+    """查找 llvm-readelf 或回退 readelf。"""
+    if readelf:
+        cand = Path(readelf)
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    tool = shutil.which("llvm-readelf")
+    if tool:
+        return tool
+    for cand in sorted(DDK_ROOT.glob("ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-readelf")):
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
+    return shutil.which("aarch64-linux-gnu-readelf") or shutil.which("readelf")
+
+
+def has_btf_sec(vmlinux: Path, readelf=None) -> bool:
+    """检查 vmlinux ELF 是否包含 .BTF 节。"""
+    tool = find_readelf(readelf)
+    if not tool:
+        return False
+    res = subprocess.run(
+        [tool, "-S", "-W", str(vmlinux)],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(f"检查 vmlinux 节表失败：{res.stderr.strip()}")
+    return any(".BTF" in line.split() for line in res.stdout.splitlines())
+
+
+def strip_vmlinux(vmlinux: Path, objcopy=None, readelf=None):
+    """剥离 vmlinux 的 DWARF 调试节并验证保留 .BTF。"""
+    tool = find_objcopy(objcopy)
+    if not tool:
+        raise RuntimeError("未找到 llvm-objcopy 或 objcopy，无法剥离 vmlinux 调试信息")
+    had_btf = has_btf_sec(vmlinux, readelf=readelf)
+    orig_sz = vmlinux.stat().st_size
+    res = subprocess.run(
+        [tool, "--strip-debug", str(vmlinux)],
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(
+            f"剥离 vmlinux 调试信息失败 (exit {res.returncode}): {res.stderr.strip()}"
+        )
+    if had_btf and not has_btf_sec(vmlinux, readelf=readelf):
+        raise RuntimeError(f"剥离调试信息后 vmlinux 丢失 .BTF 节：{vmlinux}")
+    new_sz = vmlinux.stat().st_size
+    print(
+        f"  剥离 vmlinux 调试信息: {orig_sz / (1024 * 1024):.1f} MiB -> "
+        f"{new_sz / (1024 * 1024):.1f} MiB (BTF={'ok' if had_btf else 'none'})"
+    )
+
+
+def fix_kdir_min(kdir_full: Path, kdir_min: Path, objcopy_map=None):
     """从完整构建目录拷贝缺失的头文件和构建文件到精简目录"""
     for kernel_full in sorted(kdir_full.iterdir()):
         if not kernel_full.is_dir():
@@ -689,6 +759,7 @@ def fix_kdir_min(kdir_full: Path, kdir_min: Path):
             continue
 
         print(f"[+] 修补 kdir-min: {kernel_full.name}")
+        oc_tool = (objcopy_map or {}).get(kernel_full.name)
 
         # 拷贝构建文件
         for name in BUILD_FILES:
@@ -698,6 +769,8 @@ def fix_kdir_min(kdir_full: Path, kdir_min: Path):
                 continue
             shutil.copy2(src_file, dst_file)
             print(f"  复制构建文件: {name}")
+            if name == "vmlinux":
+                strip_vmlinux(dst_file, objcopy=oc_tool)
 
         # 拷贝缺失的头文件
         header_copied = 0
@@ -927,7 +1000,16 @@ def cmd_build(args):
                 )
 
         # 从 kdir-full 修补 kdir
-        fix_kdir_min(kdir_full, kdir)
+        objcopy_map = {}
+        for item in matrix_list:
+            android_ver = item.get("android")
+            clang_ver = item.get("clang")
+            if android_ver and clang_ver:
+                tc_bin = toolchain_bin(
+                    mapping, platform_name, clang_ver, item.get("ndk")
+                )
+                objcopy_map[android_ver] = tc_bin / "llvm-objcopy"
+        fix_kdir_min(kdir_full, kdir, objcopy_map=objcopy_map)
 
 
 def cmd_rebuild(args):

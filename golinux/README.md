@@ -12,16 +12,16 @@
 
 ```bash
 cd golinux
-GOWORK=off CGO_ENABLED=0 go build -o ../dddk-golinux .
+GOWORK=off CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags='-s -w' -o ../dddk-golinux .
 ```
 
 跨平台编译示例：
 
 ```bash
 cd golinux
-GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o /path/to/dddk-golinux-darwin-arm64 .
-GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /path/to/dddk-golinux-linux-arm64 .
-GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /path/to/dddk-golinux-linux-amd64 .
+GOWORK=off CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags='-s -w' -o /path/to/dddk-golinux-darwin-arm64 .
+GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -buildvcs=false -trimpath -ldflags='-s -w' -o /path/to/dddk-golinux-linux-arm64 .
+GOWORK=off CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags='-s -w' -o /path/to/dddk-golinux-linux-amd64 .
 ```
 
 ## 子命令

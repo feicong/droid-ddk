@@ -24,6 +24,7 @@ ENV DDK_ROOT=/opt/droid-ddk \
     PATH=/opt/droid-ddk/toolchain/bin:/opt/droid-ddk/.cargo/bin:$PATH
 
 RUN --mount=type=bind,source=prebuilts,target=/mnt/prebuilts,readonly \
+    --mount=type=bind,source=docker/ddk-toolchain/prune-ndk.py,target=/mnt/prune-ndk.py,readonly \
     set -eux; \
     curl -fsSL "$NDK_URL" -o /tmp/droid-ddk-ndk; \
     echo "$NDK_SHA256  /tmp/droid-ddk-ndk" | sha256sum -c -; \
@@ -34,7 +35,9 @@ RUN --mount=type=bind,source=prebuilts,target=/mnt/prebuilts,readonly \
       *) echo "Unsupported NDK_ARCHIVE_TYPE: $NDK_ARCHIVE_TYPE" >&2; exit 2 ;; \
     esac; \
     rm -f /tmp/droid-ddk-ndk; \
-    toolchain_bin="/opt/droid-ddk/ndk/${NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"; \
+    ndk_dir="/opt/droid-ddk/ndk/${NDK_ROOT}"; \
+    llvm_root="${ndk_dir}/toolchains/llvm/prebuilt/linux-x86_64"; \
+    toolchain_bin="${llvm_root}/bin"; \
     case "$TARGETARCH" in \
       amd64) \
         if [ -n "$RUST_VER" ]; then \
@@ -42,7 +45,7 @@ RUN --mount=type=bind,source=prebuilts,target=/mnt/prebuilts,readonly \
           mkdir -p /opt/droid-ddk/rust; \
           tar -I zstd -xf "/mnt/prebuilts/rust/${RUST_VER}.tar.zst" -C /opt/droid-ddk/rust; \
         fi; \
-        libclang_dir="$(dirname "$toolchain_bin")/lib" ;; \
+        libclang_dir="${llvm_root}/lib" ;; \
       arm64) \
         if [ -n "$RUST_VER" ]; then \
           rust_version="${RUST_VER#rust-}"; \
@@ -55,15 +58,133 @@ RUN --mount=type=bind,source=prebuilts,target=/mnt/prebuilts,readonly \
       *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 2 ;; \
     esac; \
     test -x "$toolchain_bin/clang"; \
-    test -d "$libclang_dir"; \
-    mkdir -p /opt/droid-ddk/toolchain; \
+    clang_res_dir="$(readlink -f "$("$toolchain_bin/clang" --print-resource-dir)")"; \
+    test -d "$clang_res_dir/include"; \
+    find "$ndk_dir" -mindepth 1 -maxdepth 1 ! -name 'toolchains' ! -name 'source.properties' -exec rm -rf {} +; \
+    find "$ndk_dir/toolchains" -mindepth 1 -maxdepth 1 ! -name 'llvm' -exec rm -rf {} +; \
+    find "$llvm_root" -mindepth 1 -maxdepth 1 ! -name 'bin' ! -name 'lib' ! -name 'lib64' -exec rm -rf {} +; \
+    keep_bins=" "; \
+    for tool in \
+      clang clang++ clang-cpp lld ld.lld \
+      llvm-ar llvm-ranlib llvm-as llvm-cxxfilt llvm-dis llvm-link \
+      llvm-nm llvm-objcopy llvm-strip llvm-objdump \
+      llvm-readobj llvm-readelf llvm-size llvm-strings \
+      llvm-symbolizer llvm-addr2line; do \
+      if [ -e "$toolchain_bin/$tool" ]; then \
+        real_tool="$(readlink -f "$toolchain_bin/$tool")"; \
+        if [ "$(dirname "$real_tool")" = "$toolchain_bin" ]; then \
+          keep_bins="${keep_bins}$(basename "$real_tool") "; \
+        fi; \
+        keep_bins="${keep_bins}${tool} "; \
+      fi; \
+    done; \
+    for entry in "$toolchain_bin"/*; do \
+      [ -e "$entry" ] || [ -L "$entry" ] || continue; \
+      [ -L "$entry" ] && continue; \
+      base="$(basename "$entry")"; \
+      case "$keep_bins" in \
+        *" $base "*) ;; \
+        *) rm -rf "$entry" ;; \
+      esac; \
+    done; \
+    find "$toolchain_bin" -maxdepth 1 -type l ! -exec test -e {} \; -delete; \
+    clang_parent="$(dirname "$clang_res_dir")"; \
+    clang_active_ver="$(basename "$clang_res_dir")"; \
+    find "$clang_parent" -mindepth 1 -maxdepth 1 ! -name "$clang_active_ver" -exec rm -rf {} +; \
+    find "$clang_res_dir" -mindepth 1 -maxdepth 1 ! -name 'include' ! -name 'lib' -exec rm -rf {} +; \
+    if [ -d "$clang_res_dir/lib" ]; then \
+      if [ "$TARGETARCH" = "arm64" ]; then \
+        if [ -d "$clang_res_dir/lib/aarch64-unknown-linux-gnu" ]; then \
+          find "$clang_res_dir/lib" -mindepth 1 -maxdepth 1 ! -name 'aarch64-unknown-linux-gnu' -exec rm -rf {} +; \
+        else \
+          find "$clang_res_dir/lib" -mindepth 1 -maxdepth 1 ! -name 'linux' -exec rm -rf {} +; \
+          if [ -d "$clang_res_dir/lib/linux" ]; then \
+            find "$clang_res_dir/lib/linux" -mindepth 1 -maxdepth 1 ! -name '*builtins*aarch64*' -exec rm -rf {} +; \
+          fi; \
+        fi; \
+      else \
+        if [ -d "$clang_res_dir/lib/aarch64-unknown-linux-gnu" ] || [ -d "$clang_res_dir/lib/x86_64-unknown-linux-gnu" ]; then \
+          find "$clang_res_dir/lib" -mindepth 1 -maxdepth 1 \
+            ! -name 'aarch64-unknown-linux-gnu' ! -name 'x86_64-unknown-linux-gnu' -exec rm -rf {} +; \
+        else \
+          find "$clang_res_dir/lib" -mindepth 1 -maxdepth 1 ! -name 'linux' -exec rm -rf {} +; \
+          if [ -d "$clang_res_dir/lib/linux" ]; then \
+            find "$clang_res_dir/lib/linux" -mindepth 1 -maxdepth 1 \
+              ! -name '*builtins*aarch64*' ! -name '*builtins*x86_64*' -exec rm -rf {} +; \
+          fi; \
+        fi; \
+      fi; \
+    fi; \
+    python3 /mnt/prune-ndk.py "$llvm_root" "$toolchain_bin" "$clang_parent" "$TARGETARCH" "$RUST_VER"; \
+    mkdir -p "$libclang_dir" /opt/droid-ddk/toolchain; \
     ln -s "$toolchain_bin" /opt/droid-ddk/toolchain/bin; \
-    ln -s "$libclang_dir" /opt/droid-ddk/toolchain/libclang
-
-RUN if [ "$TARGETARCH" = "arm64" ] && [ -n "$RUST_VER" ]; then \
+    ln -s "$libclang_dir" /opt/droid-ddk/toolchain/libclang; \
+    if [ "$TARGETARCH" = "arm64" ] && [ -n "$RUST_VER" ]; then \
       mkdir -p /opt/droid-ddk/bin; \
       printf '%s\n' '#!/bin/sh' 'unset CLANG_PATH' 'exec /opt/droid-ddk/.cargo/bin/bindgen "$@"' > /opt/droid-ddk/bin/bindgen; \
       chmod 0755 /opt/droid-ddk/bin/bindgen; \
+    fi; \
+    mkdir -p /opt/droid-ddk/strip-work; \
+    cp "$(readlink -f "$toolchain_bin/llvm-objcopy")" /opt/droid-ddk/strip-work/llvm-strip; \
+    chmod 0755 /opt/droid-ddk/strip-work/llvm-strip; \
+    for entry in "$toolchain_bin"/*; do \
+      [ -f "$entry" ] && [ ! -L "$entry" ] || continue; \
+      if file -b "$entry" | grep -q 'ELF'; then \
+        LD_LIBRARY_PATH="${llvm_root}/lib:${llvm_root}/lib64:${LD_LIBRARY_PATH:-}" \
+          /opt/droid-ddk/strip-work/llvm-strip --strip-unneeded "$entry"; \
+      fi; \
+    done; \
+    if [ -n "$RUST_VER" ]; then \
+      if [ "$TARGETARCH" = "arm64" ]; then \
+        rm -rf /opt/droid-ddk/.cargo/registry /opt/droid-ddk/.cargo/git /opt/droid-ddk/.rustup/tmp /opt/droid-ddk/.rustup/downloads; \
+        rust_sysroot="$(/opt/droid-ddk/.cargo/bin/rustc --print sysroot)"; \
+        find "$rust_sysroot" -name 'rust-lld' -type f -exec ln -sf /opt/droid-ddk/toolchain/bin/lld {} \; ; \
+        rm -f \
+          "$rust_sysroot/bin/cargo" \
+          "$rust_sysroot/bin/rustdoc" \
+          "$rust_sysroot/bin/cargo-fmt" \
+          /opt/droid-ddk/.cargo/bin/cargo \
+          /opt/droid-ddk/.cargo/bin/rustdoc \
+          /opt/droid-ddk/.cargo/bin/cargo-fmt; \
+        for f in "$rust_sysroot"/lib/librustc_driver-*.so /opt/droid-ddk/.cargo/bin/bindgen "$rust_sysroot/bin/rustfmt"; do \
+          [ -f "$f" ] && [ ! -L "$f" ] || continue; \
+          LD_LIBRARY_PATH="${llvm_root}/lib:${llvm_root}/lib64:${LD_LIBRARY_PATH:-}" \
+            /opt/droid-ddk/strip-work/llvm-strip --strip-unneeded "$f"; \
+        done; \
+      else \
+        rust_root="/opt/droid-ddk/rust/${RUST_VER}"; \
+        find "$rust_root" -name 'rust-lld' -type f -exec ln -sf /opt/droid-ddk/toolchain/bin/lld {} \; ; \
+        rm -f \
+          "$rust_root/bin/cargo" \
+          "$rust_root/bin/rustdoc" \
+          "$rust_root/bin/cargo-fmt"; \
+        for f in "$rust_root"/lib/librustc_driver-*.so "$rust_root/bin/bindgen" "$rust_root/bin/rustfmt"; do \
+          [ -f "$f" ] && [ ! -L "$f" ] || continue; \
+          LD_LIBRARY_PATH="${llvm_root}/lib:${llvm_root}/lib64:${LD_LIBRARY_PATH:-}" \
+            /opt/droid-ddk/strip-work/llvm-strip --strip-unneeded "$f"; \
+        done; \
+      fi; \
+    fi; \
+    rm -rf /opt/droid-ddk/strip-work; \
+    /opt/droid-ddk/toolchain/bin/clang --version; \
+    /opt/droid-ddk/toolchain/bin/ld.lld --version; \
+    /opt/droid-ddk/toolchain/bin/llvm-strip --version; \
+    test -d "$clang_res_dir/include"; \
+    if [ -n "$RUST_VER" ]; then \
+      printf 'int ddk_ok(void);\n' > /opt/droid-ddk/bindgen-probe.h; \
+      if [ "$TARGETARCH" = "arm64" ]; then \
+        /opt/droid-ddk/.cargo/bin/rustc --version; \
+        /opt/droid-ddk/.cargo/bin/rustfmt --version; \
+        LIBCLANG_PATH=/opt/droid-ddk/toolchain/libclang /opt/droid-ddk/bin/bindgen /opt/droid-ddk/bindgen-probe.h >/dev/null; \
+        test -d "$rust_sysroot/lib/rustlib/src/rust/library"; \
+        test -d "$rust_sysroot/lib/rustlib/aarch64-unknown-linux-gnu/lib"; \
+      else \
+        "/opt/droid-ddk/rust/${RUST_VER}/bin/rustc" --version; \
+        "/opt/droid-ddk/rust/${RUST_VER}/bin/rustfmt" --version; \
+        LIBCLANG_PATH=/opt/droid-ddk/toolchain/libclang "/opt/droid-ddk/rust/${RUST_VER}/bin/bindgen" /opt/droid-ddk/bindgen-probe.h >/dev/null; \
+        test -d "/opt/droid-ddk/rust/${RUST_VER}/lib/rustlib/src/rust/library"; \
+      fi; \
+      rm -f /opt/droid-ddk/bindgen-probe.h; \
     fi
 
 ENV CLANG_PATH=/opt/droid-ddk/toolchain/bin \

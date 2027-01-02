@@ -1153,7 +1153,7 @@ ensure_gl_bin() {
       mkdir -p "$bin_dir" "$DDK_TMP_DIR"
       local tbin="$bin_dir/dddk-golinux-tmp.$$"
       echo "Building dddk-golinux (${os_id}/${cpu_id}) from $gl_src..." >&2
-      if ! (cd "$gl_src" && GOWORK=off CGO_ENABLED=0 TMPDIR="$DDK_TMP_DIR" go build -o "$tbin" .); then
+      if ! (cd "$gl_src" && GOWORK=off CGO_ENABLED=0 TMPDIR="$DDK_TMP_DIR" go build -buildvcs=false -trimpath -ldflags='-s -w' -o "$tbin" .); then
         rm -f "$tbin"
         echo "Error: failed to build dddk-golinux from $gl_src" >&2
         exit 1
@@ -1166,7 +1166,7 @@ ensure_gl_bin() {
   fi
 
   echo "Error: dddk-golinux binary not found." >&2
-  echo "Build it from the golinux/ module (GOWORK=off CGO_ENABLED=0 go build -o /usr/local/bin/dddk-golinux .) or set DDDK_GOLINUX_BIN." >&2
+  echo "Build it from the golinux/ module (GOWORK=off CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags='-s -w' -o /usr/local/bin/dddk-golinux .) or set DDDK_GOLINUX_BIN." >&2
   exit 1
 }
 

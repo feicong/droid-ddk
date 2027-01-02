@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/feicong/droid-ddk/main/host/install
 
 ```bash
 cd golinux
-GOWORK=off CGO_ENABLED=0 go build -o /usr/local/bin/dddk-golinux .
+GOWORK=off CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags='-s -w' -o /usr/local/bin/dddk-golinux .
 ```
 
 直接从仓库路径执行`./scripts/dddk`且未预装`dddk-golinux`时，如宿主机已安装Go，`dddk`会自动将`golinux/`编译缓存到`${XDG_CACHE_HOME:-$HOME/.cache}/droid-ddk/bin/`。

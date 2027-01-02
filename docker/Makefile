@@ -40,8 +40,11 @@ MIN_IMAGE := $(REG)/droid-ddk-min
 DATE := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 REV := $(shell git -C $(ROOT) rev-parse HEAD)
 
+OCI_COMPRESSION ?= zstd
+OCI_COMPRESSION_LEVEL ?= 19
+
 ifeq ($(PUSH),1)
-  BUILD_OUTPUT := --platform $(PLATFORMS) --push
+  BUILD_OUTPUT := --platform $(PLATFORMS) --output type=registry,oci-mediatypes=true,compression=$(OCI_COMPRESSION),compression-level=$(OCI_COMPRESSION_LEVEL),force-compression=true
 else
   BUILD_OUTPUT := --platform $(PLAT) --load
 endif

@@ -36,7 +36,7 @@ To build the zero-Docker backend directly from the standalone GPL-2.0 `golinux/`
 
 ```bash
 cd golinux
-GOWORK=off CGO_ENABLED=0 go build -o /usr/local/bin/dddk-golinux .
+GOWORK=off CGO_ENABLED=0 go build -buildvcs=false -trimpath -ldflags='-s -w' -o /usr/local/bin/dddk-golinux .
 ```
 
 When running `./scripts/dddk` directly from the repository without a pre-installed `dddk-golinux`, `dddk` automatically builds and caches the binary under `${XDG_CACHE_HOME:-$HOME/.cache}/droid-ddk/bin/` if Go is installed.

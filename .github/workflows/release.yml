@@ -121,6 +121,8 @@ jobs:
             PLAT="${{ matrix.docker_platform }}" \
             BUILDER_TAG="${{ matrix.host_platform }}" \
             MIRROR_REG=ghcr.io/feicong \
+            OCI_COMPRESSION=zstd \
+            OCI_COMPRESSION_LEVEL=19 \
             PUSH=1
 
   merge-builder:
@@ -214,6 +216,8 @@ jobs:
             PLAT="${{ matrix.docker_platform }}" \
             TAG_SUFFIX="-${{ matrix.host_platform }}" \
             MIRROR_REG=ghcr.io/feicong \
+            OCI_COMPRESSION=zstd \
+            OCI_COMPRESSION_LEVEL=19 \
             PUSH=1
 
   merge-toolchains:
@@ -309,6 +313,8 @@ jobs:
             PLAT="${{ matrix.docker_platform }}"
             TAG_SUFFIX="-${{ matrix.host_platform }}"
             MIRROR_REG=ghcr.io/feicong
+            OCI_COMPRESSION=zstd
+            OCI_COMPRESSION_LEVEL=19
             PUSH=1
           )
           make -C docker build "${common_args[@]}"
